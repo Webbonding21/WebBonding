@@ -111,6 +111,18 @@ textarea.fm-campo { resize: vertical; }
   background: #fdecea; color: var(--fm-mal); font-size: .93rem; line-height: 1.45; }
 .fm-aviso svg { flex: none; margin-top: 3px; }
 
+/* pagos y facturas fiscales (vista del firmante) */
+.fm-pagos { margin: 22px 0 0; padding: 16px 0 0; border-top: 1px solid var(--fm-borde); text-align: left; }
+.fm-pagos__tit { margin: 0 0 10px; font-family: var(--font-mono); font-size: .72rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--fm-gris); }
+.fm-pagos ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.fm-pagos li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 11px 13px; border: 1px solid var(--fm-borde); border-radius: 12px; }
+.fm-pagos li.is-pagado { border-color: #b7e2c3; background: #f6fcf7; }
+.fm-pagos__info { display: flex; flex-direction: column; gap: 2px; flex: 1 1 200px; min-width: 0; }
+.fm-pagos__info b { font-size: .92rem; font-weight: 600; }
+.fm-pagos__info i { font-style: normal; font-size: .8rem; color: var(--fm-gris); }
+.fm-pagos__est { font-size: .76rem; font-weight: 700; padding: .22em .65em; border-radius: 100px; background: rgba(14, 14, 17, .07); color: var(--fm-gris); white-space: nowrap; }
+.fm-pagos li.is-pagado .fm-pagos__est { background: #e2f5e8; color: var(--fm-bien); }
+
 /* firmantes */
 .fm-firmantes { list-style: none; margin: 22px 0 0; padding: 16px 0 0; border-top: 1px solid var(--fm-borde); display: grid; gap: 10px; }
 .fm-firmantes li { display: flex; align-items: center; gap: .75rem; }

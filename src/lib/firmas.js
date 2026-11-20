@@ -45,6 +45,7 @@ export const firmar = (datos) => llamar({ accion: 'firmar', ...datos });
 export const rechazar = (token, motivo) => llamar({ accion: 'rechazar', token, motivo });
 export const verificar = (sha256) => llamar({ accion: 'verificar', sha256 });
 export const enlaceDocumento = (token, doc) => `${FIRMAS_URL}?accion=documento&token=${token}&doc=${doc}`;
+export const enlaceFactura = (token, pagoId) => `${FIRMAS_URL}?accion=documento&token=${token}&doc=${encodeURIComponent(`pago:${pagoId}`)}`;
 
 // ── El panel ──
 export const listarSobres = () => llamar({ accion: 'listar' }, { admin: true });
@@ -54,11 +55,22 @@ export const enviarSobre = (id) => llamar({ accion: 'enviar', id }, { admin: tru
 export const recordarFirmante = (id, firmante_id) => llamar({ accion: 'recordar', id, firmante_id }, { admin: true });
 export const anularSobre = (id, motivo) => llamar({ accion: 'anular', id, motivo }, { admin: true });
 export const cerrarSobre = (id) => llamar({ accion: 'cerrar', id }, { admin: true });
+export const quitarFacturaPago = (sobre_id, pago_id) => llamar({ accion: 'quitar_factura', sobre_id, pago_id }, { admin: true });
+export const borrarPago = (sobre_id, pago_id) => llamar({ accion: 'borrar_pago', sobre_id, pago_id }, { admin: true });
 
 export function guardarSobre(datos, archivos = []) {
   const f = new FormData();
   archivos.forEach((a) => f.append('archivo', a.archivo, a.archivo.name));
   return llamar({ accion: 'guardar', ...datos, nombres: archivos.map((a) => a.nombre) }, { admin: true, formulario: f });
+}
+
+export function guardarPago(datos, archivo = null) {
+  if (archivo) {
+    const f = new FormData();
+    f.append('archivo', archivo, archivo.name);
+    return llamar({ accion: 'guardar_pago', ...datos }, { admin: true, formulario: f });
+  }
+  return llamar({ accion: 'guardar_pago', ...datos }, { admin: true });
 }
 
 // baja un archivo del sobre (original, final o sello) con la sesión del panel
@@ -79,3 +91,12 @@ export async function sha256Archivo(archivo) {
 export const fechaHora = (iso) => (iso ? new Date(iso).toLocaleString('es-VE', {
   timeZone: 'America/Caracas', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit',
 }) : '');
+
+export const fechaCorta = (ymd) => {
+  if (!ymd) return '';
+  const m = String(ymd).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return String(ymd);
+  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12, 0, 0).toLocaleDateString('es-VE', {
+    day: 'numeric', month: 'short', year: 'numeric',
+  });
+};

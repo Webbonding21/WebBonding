@@ -5,12 +5,12 @@
 // baja el PDF firmado con su constancia y su sello de tiempo. Todo pasa por la función «firmas» (src/lib/firmas.js).
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  FiAlertTriangle, FiArrowDown, FiArrowLeft, FiArrowUp, FiCheck, FiCopy, FiDownload, FiEdit2, FiFilePlus, FiFileText, FiPlus,
-  FiRefreshCw, FiSend, FiSlash, FiTrash2, FiUserPlus, FiX,
+  FiAlertTriangle, FiArrowDown, FiArrowLeft, FiArrowUp, FiCheck, FiCopy, FiDollarSign, FiDownload, FiEdit2, FiFilePlus, FiFileText, FiPlus,
+  FiRefreshCw, FiSend, FiSlash, FiTrash2, FiUpload, FiUserPlus, FiX,
 } from 'react-icons/fi';
 import {
-  anularSobre, bajarArchivo, borrarSobre, cerrarSobre, detalleSobre, enviarSobre, fechaHora, guardarSobre, listarSobres,
-  recordarFirmante,
+  anularSobre, bajarArchivo, borrarPago, borrarSobre, cerrarSobre, detalleSobre, enviarSobre, fechaCorta, fechaHora,
+  guardarPago, guardarSobre, listarSobres, quitarFacturaPago, recordarFirmante,
 } from '../../lib/firmas';
 import '../../assets/Contratos.css';
 
@@ -24,9 +24,26 @@ const FIRMANTE = {
   pendiente: { t: 'Sin abrir', tono: 'gris' }, visto: { t: 'Lo abrió', tono: 'ambar' },
   firmado: { t: 'Firmó', tono: 'verde' }, rechazado: { t: 'No aceptó', tono: 'rojo' },
 };
+const ESTADO_PAGO = {
+  pendiente: { t: 'Pendiente', tono: 'ambar' },
+  pagado: { t: 'Pagado', tono: 'verde' },
+};
 // quien firma por Web Bonding (datos del documento constitutivo)
 const WB = { nombre: 'WILLIAMS JESÚS BRICEÑO CÉSAR', cedula: 'V-31.491.968', correo: 'webbonding21@gmail.com', telefono: '', caracter: 'Director de Web Bonding, C.A.' };
 const VACIO = { nombre: '', cedula: '', correo: '', telefono: '', caracter: '' };
+const PAGO_VACIO = {
+  id: null, titulo: '', porcentaje: '', monto: '', fecha_vencimiento: '', estado: 'pendiente', pagado_en: '',
+  numero_factura: '', nota: '',
+};
+const PLANTILLA_40_40_20 = () => ([
+  { ...PAGO_VACIO, titulo: '1.º pago · Inicial (40 %)', porcentaje: '40', estado: 'pagado' },
+  { ...PAGO_VACIO, titulo: '2.º pago · Avance (40 %)', porcentaje: '40', estado: 'pendiente' },
+  { ...PAGO_VACIO, titulo: '3.º pago · Entrega final (20 %)', porcentaje: '20', estado: 'pendiente' },
+]);
+const hoyLocal = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
 
 export default function Contratos() {
   const [vista, setVista] = useState({ que: 'lista' }); // lista · ver {id} · editar {sobre|null}
@@ -107,7 +124,15 @@ function Lista({ abrir, nuevo }) {
                   <span className="ct-barra"><span style={{ width: `${s.firmantes ? (100 * s.firmados) / s.firmantes : 0}%` }} /></span>
                   {s.firmados}/{s.firmantes}
                 </span>
-                <span className="ct-lista__est"><Chip e={s.estado} />{s.rechazado && s.estado === 'enviado' && <span className="ct-chip is-rojo">Alguien no aceptó</span>}</span>
+                <span className="ct-lista__est">
+                  <Chip e={s.estado} />
+                  {s.pagos > 0 && (
+                    <span className={`ct-chip is-${s.pagos_pagados === s.pagos ? 'verde' : 'gris'}`} title={`${s.pagos_facturas ?? 0} factura(s) PDF cargadas`}>
+                      Pagos {s.pagos_pagados ?? 0}/{s.pagos}
+                    </span>
+                  )}
+                  {s.rechazado && s.estado === 'enviado' && <span className="ct-chip is-rojo">Alguien no aceptó</span>}
+                </span>
                 <span className="ct-lista__fecha">{fechaHora(s.completado_en ?? s.enviado_en ?? s.creado_en)}</span>
               </button>
             </li>
@@ -142,7 +167,7 @@ function Detalle({ id, volver, editar, avisar }) {
   };
 
   if (!d) return error ? <p className="ld-error" role="alert"><FiAlertTriangle aria-hidden="true" /> {error}</p> : <p className="pn-nota">Cargando…</p>;
-  const { sobre: s, documentos, firmantes, eventos } = d;
+  const { sobre: s, documentos, firmantes, pagos = [], eventos } = d;
   const faltan = firmantes.filter((f) => f.estado !== 'firmado').length;
   const copiar = async (f) => {
     try { await navigator.clipboard.writeText(f.enlace); setCopiado(f.id); setTimeout(() => setCopiado(''), 2000); } catch { window.prompt('Copia el enlace:', f.enlace); }
@@ -245,6 +270,15 @@ function Detalle({ id, volver, editar, avisar }) {
         </ol>
       </section>
 
+      <PagosSobre
+        sobre={s}
+        pagos={pagos}
+        hayCorreo={d.canales.includes('correo')}
+        ocupado={ocupado}
+        hacer={hacer}
+        alError={setError}
+      />
+
       <section className="pn-bloque">
         <h2>Documentos</h2>
         <ul className="ct-docs">
@@ -279,6 +313,313 @@ function Detalle({ id, volver, editar, avisar }) {
   );
 }
 
+// ── Plan de pagos y facturas fiscales firmadas ───────────────────────────────────────────────────────────────
+function PagosSobre({ sobre, pagos, hayCorreo, ocupado, hacer, alError }) {
+  const [subiendo, setSubiendo] = useState(null); // { pagoId, archivo, numero_factura, pagado_en, nota, notificar }
+  const [editando, setEditando] = useState(null); // null | { pago_id?, titulo, porcentaje, monto, fecha_vencimiento, estado, pagado_en, numero_factura, nota }
+  const puedeEditar = sobre.estado !== 'anulado';
+  const pagados = pagos.filter((p) => p.estado === 'pagado').length;
+  const conFactura = pagos.filter((p) => p.tiene_factura).length;
+
+  const abrirSubir = (p) => {
+    setEditando(null);
+    setSubiendo({
+      pagoId: p.id,
+      archivo: null,
+      numero_factura: p.numero_factura ?? '',
+      pagado_en: p.pagado_en || hoyLocal(),
+      nota: p.nota ?? '',
+      notificar: false,
+    });
+  };
+
+  const elegirPdfFactura = (lista) => {
+    const a = lista?.[0];
+    if (!a) return;
+    if (!/\.pdf$/i.test(a.name) && a.type !== 'application/pdf') {
+      alError('La factura fiscal debe ser un archivo PDF.');
+      return;
+    }
+    setSubiendo((x) => (x ? { ...x, archivo: a } : x));
+  };
+
+  const enviarFactura = async (e) => {
+    e.preventDefault();
+    if (!subiendo?.archivo) { alError('Elige el PDF de la factura fiscal firmada.'); return; }
+    const r = await hacer(
+      `fac-${subiendo.pagoId}`,
+      () => guardarPago({
+        sobre_id: sobre.id,
+        pago_id: subiendo.pagoId,
+        estado: 'pagado',
+        pagado_en: subiendo.pagado_en || hoyLocal(),
+        numero_factura: subiendo.numero_factura,
+        nota: subiendo.nota,
+        notificar: subiendo.notificar,
+      }, subiendo.archivo),
+      subiendo.notificar
+        ? 'Factura fiscal cargada y enviada por correo a los firmantes.'
+        : 'Factura fiscal cargada. Quedó registrada con su resumen SHA-256.',
+    );
+    if (r) setSubiendo(null);
+  };
+
+  const abrirEditar = (p = null) => {
+    setSubiendo(null);
+    setEditando(p ? {
+      pago_id: p.id,
+      titulo: p.titulo ?? '',
+      porcentaje: p.porcentaje ?? '',
+      monto: p.monto ?? '',
+      fecha_vencimiento: p.fecha_vencimiento ?? '',
+      estado: p.estado ?? 'pendiente',
+      pagado_en: p.pagado_en ?? '',
+      numero_factura: p.numero_factura ?? '',
+      nota: p.nota ?? '',
+    } : { ...PAGO_VACIO, pago_id: null });
+  };
+
+  const guardarDatosPago = async (e) => {
+    e.preventDefault();
+    if (!editando) return;
+    const r = await hacer(
+      `pago-${editando.pago_id ?? 'nuevo'}`,
+      () => guardarPago({ sobre_id: sobre.id, ...editando }),
+      editando.pago_id ? 'Pago actualizado.' : 'Pago agregado al plan.',
+    );
+    if (r) setEditando(null);
+  };
+
+  return (
+    <section className="pn-bloque">
+      <div className="pn-bloque__cab ct-pagos-cab">
+        <div>
+          <h2>Pagos y facturas fiscales</h2>
+          <p className="pn-nota pn-nota--arriba">
+            {pagos.length
+              ? `${pagados} de ${pagos.length} pagado${pagados === 1 ? '' : 's'} · ${conFactura} factura${conFactura === 1 ? '' : 's'} PDF cargada${conFactura === 1 ? '' : 's'}. Sube aquí el PDF de cada factura fiscal firmada por ambos.`
+              : 'Lleva el control de cada cuota y adjunta el PDF de la factura fiscal firmada por ambos como constancia de pago y entrega.'}
+          </p>
+        </div>
+        {puedeEditar && (
+          <button type="button" className="ld-btn" onClick={() => abrirEditar(null)} disabled={Boolean(ocupado)}>
+            <FiPlus aria-hidden="true" /> Agregar pago
+          </button>
+        )}
+      </div>
+
+      {editando && !editando.pago_id && (
+        <FormPago
+          valor={editando}
+          cambiar={setEditando}
+          ocupado={Boolean(ocupado)}
+          alGuardar={guardarDatosPago}
+          alCancelar={() => setEditando(null)}
+        />
+      )}
+
+      {pagos.length > 0 && (
+        <ol className="ct-pagos">
+          {pagos.map((p, idx) => {
+            const abiertoSubir = subiendo?.pagoId === p.id;
+            const abiertoEditar = editando?.pago_id === p.id;
+            return (
+              <li key={p.id} className={`ct-pago${p.estado === 'pagado' && p.tiene_factura ? ' is-listo' : ''}`}>
+                <div className="ct-pago__cab">
+                  <span className="ct-pago__num">{idx + 1}</span>
+                  <div className="ct-pago__info">
+                    <div className="ct-pago__tit">
+                      <b>{p.titulo}</b>
+                      {p.porcentaje !== null && p.porcentaje !== undefined && <span className="ct-chip is-gris">{p.porcentaje} %</span>}
+                      {p.monto && <span className="ct-pago__monto">{p.monto}</span>}
+                      <Chip e={p.estado} mapa={ESTADO_PAGO} />
+                    </div>
+                    <p className="ct-pago__meta">
+                      {[
+                        p.fecha_vencimiento ? `Fecha prevista: ${fechaCorta(p.fecha_vencimiento)}` : '',
+                        p.pagado_en ? `Pagado: ${fechaCorta(p.pagado_en)}` : '',
+                        p.numero_factura ? `Factura: ${p.numero_factura}` : '',
+                      ].filter(Boolean).join(' · ') || 'Sin fecha definida'}
+                    </p>
+                    {p.nota && <p className="ct-pago__nota">{p.nota}</p>}
+                  </div>
+                  {puedeEditar && (
+                    <div className="ct-pago__acc">
+                      <button type="button" className="pn-ico pn-ico--chico" title="Editar pago" aria-label={`Editar ${p.titulo}`}
+                        onClick={() => abrirEditar(p)} disabled={Boolean(ocupado)}><FiEdit2 aria-hidden="true" /></button>
+                      <button type="button" className="pn-ico pn-ico--chico pn-ico--quitar" title="Quitar pago" aria-label={`Quitar ${p.titulo}`}
+                        disabled={Boolean(ocupado)} onClick={() => {
+                          if (window.confirm(`¿Quitar «${p.titulo}» del plan de pagos?${p.tiene_factura ? ' También se borra su PDF.' : ''}`)) {
+                            hacer(`delp-${p.id}`, () => borrarPago(sobre.id, p.id), 'Pago eliminado.');
+                          }
+                        }}><FiTrash2 aria-hidden="true" /></button>
+                    </div>
+                  )}
+                </div>
+
+                {abiertoEditar && (
+                  <FormPago
+                    valor={editando}
+                    cambiar={setEditando}
+                    ocupado={Boolean(ocupado)}
+                    alGuardar={guardarDatosPago}
+                    alCancelar={() => setEditando(null)}
+                  />
+                )}
+
+                <div className={`ct-pago__fac${p.tiene_factura ? ' is-cargada' : ''}`}>
+                  {p.tiene_factura ? (
+                    <div className="ct-pago__fac-fila">
+                      <FiFileText aria-hidden="true" />
+                      <div className="ct-pago__fac-txt">
+                        <b>{p.factura_nombre || 'Factura fiscal firmada'}</b>
+                        <i>
+                          {p.factura_paginas ? `${p.factura_paginas} pág.` : ''}
+                          {p.factura_bytes ? ` · ${(p.factura_bytes / 1024).toFixed(0)} KB` : ''}
+                          {p.factura_subida_en ? ` · subida el ${fechaHora(p.factura_subida_en)}` : ''}
+                        </i>
+                        {p.factura_sha256 && <code className="ct-hash">{p.factura_sha256}</code>}
+                      </div>
+                      <div className="ct-pago__fac-acc">
+                        <button type="button" className="ld-btn" onClick={() => bajarArchivo(sobre.id, `pago:${p.id}`).catch((e) => alError(e.message))}>
+                          <FiDownload aria-hidden="true" /> Descargar PDF
+                        </button>
+                        {puedeEditar && (
+                          <>
+                            <button type="button" className="ld-btn" disabled={Boolean(ocupado)} onClick={() => abrirSubir(p)}>
+                              <FiUpload aria-hidden="true" /> Reemplazar
+                            </button>
+                            <button type="button" className="pn-ico pn-ico--chico pn-ico--quitar" title="Quitar factura PDF" aria-label="Quitar factura PDF"
+                              disabled={Boolean(ocupado)} onClick={() => {
+                                if (window.confirm(`¿Quitar el PDF de factura de «${p.titulo}»? Queda registro en la bitácora.`)) {
+                                  hacer(`qfac-${p.id}`, () => quitarFacturaPago(sobre.id, p.id), 'Factura PDF quitada.');
+                                }
+                              }}><FiX aria-hidden="true" /></button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="ct-pago__fac-vacio">
+                      <span>Sin factura fiscal cargada en este pago.</span>
+                      {puedeEditar && !abiertoSubir && (
+                        <button type="button" className="ld-btn" disabled={Boolean(ocupado)} onClick={() => abrirSubir(p)}>
+                          <FiUpload aria-hidden="true" /> Subir factura firmada (PDF)
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {abiertoSubir && (
+                    <form className="ct-pago__subir" onSubmit={enviarFactura}>
+                      <div className="ct-grid">
+                        <div className="ct-campo ct-campo--ancho">
+                          <span>PDF de la factura fiscal firmada por ambos</span>
+                          <label className="ct-subir ct-subir--lleno">
+                            <FiFilePlus aria-hidden="true" />
+                            <span>{subiendo.archivo ? `${subiendo.archivo.name} (${(subiendo.archivo.size / 1024).toFixed(0)} KB)` : 'Elegir PDF de la factura…'}</span>
+                            <input type="file" accept="application/pdf,.pdf" onChange={(e) => { elegirPdfFactura(e.target.files); e.target.value = ''; }} />
+                          </label>
+                        </div>
+                        <label className="ct-campo">
+                          <span>N.º de factura <em>(opcional)</em></span>
+                          <input className="ld-campo" value={subiendo.numero_factura} maxLength={60} placeholder="Factura N.º 000012"
+                            onChange={(e) => setSubiendo((x) => ({ ...x, numero_factura: e.target.value }))} />
+                        </label>
+                        <label className="ct-campo">
+                          <span>Fecha de pago</span>
+                          <input className="ld-campo" type="date" value={subiendo.pagado_en}
+                            onChange={(e) => setSubiendo((x) => ({ ...x, pagado_en: e.target.value }))} />
+                        </label>
+                        <label className="ct-campo ct-campo--ancho">
+                          <span>Referencia / nota <em>(opcional)</em></span>
+                          <input className="ld-campo" value={subiendo.nota} maxLength={400} placeholder="Pago móvil / transferencia · tasa BCV · recibido conforme"
+                            onChange={(e) => setSubiendo((x) => ({ ...x, nota: e.target.value }))} />
+                        </label>
+                        {sobre.estado !== 'borrador' && hayCorreo && (
+                          <label className="ct-switch ct-campo--ancho">
+                            <input type="checkbox" checked={subiendo.notificar}
+                              onChange={(e) => setSubiendo((x) => ({ ...x, notificar: e.target.checked }))} />
+                            <span><b>Enviar copia por correo a los firmantes</b><i>Adjunta el PDF de la factura y su resumen SHA-256 verificable.</i></span>
+                          </label>
+                        )}
+                      </div>
+                      <div className="ct-pago__form-pie">
+                        <button type="button" className="ld-btn" onClick={() => setSubiendo(null)} disabled={Boolean(ocupado)}>Cancelar</button>
+                        <button type="submit" className="ld-btn ld-btn--primario" disabled={Boolean(ocupado) || !subiendo.archivo}>
+                          <FiCheck aria-hidden="true" /> {ocupado === `fac-${p.id}` ? 'Subiendo…' : 'Guardar factura y marcar pagado'}
+                        </button>
+                      </div>
+                    </form>
+                  )}
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+    </section>
+  );
+}
+
+function FormPago({ valor, cambiar, ocupado, alGuardar, alCancelar }) {
+  const set = (k, v) => cambiar((x) => ({ ...x, [k]: v }));
+  return (
+    <form className="ct-pago__form" onSubmit={alGuardar}>
+      <div className="ct-grid">
+        <label className="ct-campo ct-campo--ancho">
+          <span>Concepto del pago</span>
+          <input className="ld-campo" required maxLength={120} value={valor.titulo} placeholder="1.º pago · Inicial (40 %)"
+            onChange={(e) => set('titulo', e.target.value)} />
+        </label>
+        <label className="ct-campo">
+          <span>Porcentaje (%)</span>
+          <input className="ld-campo" type="number" min="0" max="100" step="0.01" value={valor.porcentaje} placeholder="40"
+            onChange={(e) => set('porcentaje', e.target.value)} />
+        </label>
+        <label className="ct-campo">
+          <span>Monto</span>
+          <input className="ld-campo" maxLength={60} value={valor.monto} placeholder="US$ 480,00"
+            onChange={(e) => set('monto', e.target.value)} />
+        </label>
+        <label className="ct-campo">
+          <span>Fecha prevista</span>
+          <input className="ld-campo" type="date" value={valor.fecha_vencimiento}
+            onChange={(e) => set('fecha_vencimiento', e.target.value)} />
+        </label>
+        <label className="ct-campo">
+          <span>Estado</span>
+          <select className="ld-campo" value={valor.estado} onChange={(e) => set('estado', e.target.value)}>
+            <option value="pendiente">Pendiente</option>
+            <option value="pagado">Pagado</option>
+          </select>
+        </label>
+        <label className="ct-campo">
+          <span>Fecha en que pagó <em>(opcional)</em></span>
+          <input className="ld-campo" type="date" value={valor.pagado_en}
+            onChange={(e) => set('pagado_en', e.target.value)} />
+        </label>
+        <label className="ct-campo">
+          <span>N.º de factura <em>(opcional)</em></span>
+          <input className="ld-campo" maxLength={60} value={valor.numero_factura} placeholder="Factura N.º 000012"
+            onChange={(e) => set('numero_factura', e.target.value)} />
+        </label>
+        <label className="ct-campo ct-campo--ancho">
+          <span>Nota <em>(opcional)</em></span>
+          <input className="ld-campo" maxLength={400} value={valor.nota} placeholder="Referencia, tasa BCV o detalle del pago"
+            onChange={(e) => set('nota', e.target.value)} />
+        </label>
+      </div>
+      <div className="ct-pago__form-pie">
+        <button type="button" className="ld-btn" onClick={alCancelar} disabled={ocupado}>Cancelar</button>
+        <button type="submit" className="ld-btn ld-btn--primario" disabled={ocupado}>
+          {ocupado ? 'Guardando…' : valor.pago_id ? 'Guardar cambios' : 'Agregar pago'}
+        </button>
+      </div>
+    </form>
+  );
+}
+
 // ── Armar o cambiar un borrador ──────────────────────────────────────────────────────────────────────────────
 function Editor({ d, volver, listo }) {
   const s = d?.sobre;
@@ -287,6 +628,11 @@ function Editor({ d, volver, listo }) {
   const [mensaje, setMensaje] = useState(s?.mensaje ?? '');
   const [enOrden, setEnOrden] = useState(s?.en_orden ?? true);
   const [firmantes, setFirmantes] = useState(d?.firmantes?.map(({ nombre, cedula, correo, telefono, caracter }) => ({ nombre, cedula, correo, telefono: telefono ?? '', caracter: caracter ?? '' })) ?? [{ ...VACIO }]);
+  const [pagos, setPagos] = useState(d?.pagos?.map((p) => ({
+    id: p.id, titulo: p.titulo ?? '', porcentaje: p.porcentaje ?? '', monto: p.monto ?? '',
+    fecha_vencimiento: p.fecha_vencimiento ?? '', estado: p.estado ?? 'pendiente', pagado_en: p.pagado_en ?? '',
+    numero_factura: p.numero_factura ?? '', nota: p.nota ?? '',
+  })) ?? []);
   const [existentes, setExistentes] = useState(d?.documentos ?? []);
   const [quitar, setQuitar] = useState([]);
   const [nuevos, setNuevos] = useState([]); // { archivo, nombre }
@@ -295,6 +641,8 @@ function Editor({ d, volver, listo }) {
 
   const cambiarF = (i, k, v) => setFirmantes((l) => l.map((f, j) => (j === i ? { ...f, [k]: v } : f)));
   const mover = (i, paso) => setFirmantes((l) => { const c = [...l]; const [x] = c.splice(i, 1); c.splice(i + paso, 0, x); return c; });
+  const cambiarP = (i, k, v) => setPagos((l) => l.map((p, j) => (j === i ? { ...p, [k]: v } : p)));
+  const moverP = (i, paso) => setPagos((l) => { const c = [...l]; const [x] = c.splice(i, 1); c.splice(i + paso, 0, x); return c; });
   const agregarPdf = (lista) => {
     const pdfs = [...lista].filter((a) => /\.pdf$/i.test(a.name) || a.type === 'application/pdf');
     if (pdfs.length < lista.length) setError('Solo se suben PDF.');
@@ -308,7 +656,12 @@ function Editor({ d, volver, listo }) {
     if (!existentes.length && !nuevos.length) { setError('Sube al menos un PDF.'); return; }
     setGuardando(true);
     try {
-      const r = await guardarSobre({ id: s?.id, codigo, titulo, mensaje, en_orden: enOrden, firmantes: firmantes.filter((f) => f.nombre || f.correo || f.cedula), quitar }, nuevos);
+      const r = await guardarSobre({
+        id: s?.id, codigo, titulo, mensaje, en_orden: enOrden,
+        firmantes: firmantes.filter((f) => f.nombre || f.correo || f.cedula),
+        pagos: pagos.filter((p) => p.titulo.trim() || p.monto.trim() || p.porcentaje !== ''),
+        quitar,
+      }, nuevos);
       listo(r);
     } catch (err) { setError(err.message); }
     setGuardando(false);
@@ -318,19 +671,19 @@ function Editor({ d, volver, listo }) {
     <form onSubmit={guardar} className="ct-editor">
       <button type="button" className="ld-btn ct-volver" onClick={volver}><FiArrowLeft aria-hidden="true" /> Volver</button>
       <div className="pn-cab"><div><h1>{s ? `Editar ${s.codigo}` : 'Nuevo sobre'}</h1>
-        <p>Mientras sea borrador se cambia todo. Al enviarlo, los PDF y los firmantes quedan fijos.</p></div></div>
+        <p>Mientras sea borrador se cambia todo. Al enviarlo, los PDF del contrato y los firmantes quedan fijos; las facturas de los pagos sí se pueden subir después.</p></div></div>
 
       <section className="pn-bloque">
         <h2>El sobre</h2>
         <div className="ct-grid">
           <label className="ct-campo"><span>Código</span>
-            <input className="ld-campo" required value={codigo} onChange={(e) => setCodigo(e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, ''))} placeholder="WB-VGO-2026-001" maxLength={40} />
+            <input className="ld-campo" required value={codigo} onChange={(e) => setCodigo(e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, ''))} placeholder="WB-CLI-2026-001" maxLength={40} />
             <i>Mayúsculas, números y guiones. Sale en el correo, en cada página y en la constancia.</i></label>
           <label className="ct-campo"><span>Título</span>
-            <input className="ld-campo" required value={titulo} onChange={(e) => setTitulo(e.target.value)} placeholder="Contratos de ViaGO" maxLength={140} /></label>
+            <input className="ld-campo" required value={titulo} onChange={(e) => setTitulo(e.target.value)} placeholder="Contratos de desarrollo y licencia" maxLength={140} /></label>
           <label className="ct-campo ct-campo--ancho"><span>Mensaje para los firmantes <em>(opcional)</em></span>
             <textarea className="ld-campo" rows={3} value={mensaje} onChange={(e) => setMensaje(e.target.value)} maxLength={1500}
-              placeholder="Son los tres documentos que conversamos. Cualquier duda me escriben." /></label>
+              placeholder="Son los documentos que conversamos. Cualquier duda me escriben." /></label>
           <label className="ct-switch ct-campo--ancho">
             <input type="checkbox" checked={enOrden} onChange={(e) => setEnOrden(e.target.checked)} />
             <span><b>Firman en orden</b><i>{enOrden ? 'A cada uno le llega el enlace cuando firma el de antes (el orden de la lista de abajo).' : 'A todos les llega el enlace a la vez.'}</i></span>
@@ -386,6 +739,53 @@ function Editor({ d, volver, listo }) {
         <div className="ct-ed-mas">
           <button type="button" className="ld-btn" onClick={() => setFirmantes((l) => [...l, { ...VACIO }])}><FiUserPlus aria-hidden="true" /> Otro firmante</button>
           {!tieneWB && <button type="button" className="ld-btn" onClick={() => setFirmantes((l) => [...l.filter((f) => f.nombre || f.correo), { ...WB }])}><FiUserPlus aria-hidden="true" /> Firma de Web Bonding (Williams)</button>}
+        </div>
+      </section>
+
+      <section className="pn-bloque">
+        <h2>Plan de pagos y facturas <em>(opcional)</em></h2>
+        <p className="pn-nota pn-nota--arriba">Define las cuotas del contrato (por ejemplo 40 %, 40 % y 20 %). Después de guardar el borrador —y también cuando el sobre ya esté enviado o firmado— podrás subir el PDF de la factura fiscal firmada por ambos en cada pago.</p>
+        {pagos.length > 0 && (
+          <ol className="ct-ed-firmantes">
+            {pagos.map((p, i) => (
+              <li key={p.id ?? i}>
+                <div className="ct-ed-firmantes__n">
+                  <b>{i + 1}</b>
+                  <button type="button" className="pn-ico pn-ico--chico" disabled={i === 0} onClick={() => moverP(i, -1)} aria-label="Subir pago"><FiArrowUp aria-hidden="true" /></button>
+                  <button type="button" className="pn-ico pn-ico--chico" disabled={i === pagos.length - 1} onClick={() => moverP(i, 1)} aria-label="Bajar pago"><FiArrowDown aria-hidden="true" /></button>
+                </div>
+                <div className="ct-grid">
+                  <label className="ct-campo ct-campo--ancho"><span>Concepto del pago</span>
+                    <input className="ld-campo" required value={p.titulo} maxLength={120} placeholder="1.º pago · Inicial (40 %)" onChange={(e) => cambiarP(i, 'titulo', e.target.value)} /></label>
+                  <label className="ct-campo"><span>Porcentaje (%)</span>
+                    <input className="ld-campo" type="number" min="0" max="100" step="0.01" value={p.porcentaje} placeholder="40" onChange={(e) => cambiarP(i, 'porcentaje', e.target.value)} /></label>
+                  <label className="ct-campo"><span>Monto</span>
+                    <input className="ld-campo" value={p.monto} maxLength={60} placeholder="US$ 480,00" onChange={(e) => cambiarP(i, 'monto', e.target.value)} /></label>
+                  <label className="ct-campo"><span>Fecha prevista</span>
+                    <input className="ld-campo" type="date" value={p.fecha_vencimiento} onChange={(e) => cambiarP(i, 'fecha_vencimiento', e.target.value)} /></label>
+                  <label className="ct-campo"><span>Estado</span>
+                    <select className="ld-campo" value={p.estado} onChange={(e) => cambiarP(i, 'estado', e.target.value)}>
+                      <option value="pendiente">Pendiente</option>
+                      <option value="pagado">Pagado</option>
+                    </select></label>
+                  <label className="ct-campo"><span>Fecha en que pagó <em>(si ya pagó)</em></span>
+                    <input className="ld-campo" type="date" value={p.pagado_en} onChange={(e) => cambiarP(i, 'pagado_en', e.target.value)} /></label>
+                  <label className="ct-campo"><span>N.º de factura <em>(opcional)</em></span>
+                    <input className="ld-campo" value={p.numero_factura} maxLength={60} placeholder="Factura N.º 000012" onChange={(e) => cambiarP(i, 'numero_factura', e.target.value)} /></label>
+                  <label className="ct-campo ct-campo--ancho"><span>Nota <em>(opcional)</em></span>
+                    <input className="ld-campo" value={p.nota} maxLength={400} placeholder="Quincenal · pago móvil / transferencia" onChange={(e) => cambiarP(i, 'nota', e.target.value)} /></label>
+                </div>
+                <button type="button" className="pn-ico pn-ico--quitar" aria-label="Quitar pago" title="Quitar"
+                  onClick={() => setPagos((l) => l.filter((_, j) => j !== i))}><FiTrash2 aria-hidden="true" /></button>
+              </li>
+            ))}
+          </ol>
+        )}
+        <div className="ct-ed-mas">
+          <button type="button" className="ld-btn" onClick={() => setPagos((l) => [...l, { ...PAGO_VACIO }])}><FiDollarSign aria-hidden="true" /> Agregar pago</button>
+          {!pagos.length && (
+            <button type="button" className="ld-btn" onClick={() => setPagos(PLANTILLA_40_40_20())}><FiPlus aria-hidden="true" /> Plantilla 40 / 40 / 20</button>
+          )}
         </div>
       </section>
 

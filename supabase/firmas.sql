@@ -182,6 +182,38 @@ create trigger proteger before update or delete on web_bonding.firma_documentos
   for each row execute function web_bonding.firma_proteger();
 
 -- un sobre con eventos no se borra (la bitácora lo impide con «on delete restrict»): se anula
+-- ── Plan de pagos y facturas fiscales firmadas por ambas partes ──────────────────────────────────────────────
+-- Cada pago del contrato (ej. 40 %, 40 %, 20 %) permite cargar el PDF de la factura fiscal firmada por ambos para hacer
+-- constar que el cliente pagó y recibió su factura. Se puede cargar y actualizar incluso después de enviado o completado
+-- el sobre; cada carga deja constancia en la bitácora encadenada (firma_eventos) con su resumen SHA-256.
+create table if not exists web_bonding.firma_pagos (
+  id                uuid primary key default gen_random_uuid(),
+  sobre_id          uuid not null references web_bonding.firma_sobres (id) on delete cascade,
+  orden             integer not null default 0,
+  titulo            text not null check (length(titulo) between 1 and 120),
+  porcentaje        numeric(5,2) check (porcentaje is null or (porcentaje >= 0 and porcentaje <= 100)),
+  monto             text check (length(monto) <= 60),
+  fecha_vencimiento date,
+  estado            text not null default 'pendiente' check (estado in ('pendiente', 'pagado')),
+  pagado_en         date,
+  numero_factura    text check (length(numero_factura) <= 60),
+  nota              text check (length(nota) <= 400),
+  factura_nombre    text check (length(factura_nombre) <= 160),
+  factura_ruta      text,
+  factura_sha256    text check (factura_sha256 ~ '^[0-9a-f]{64}$'),
+  factura_bytes     integer check (factura_bytes is null or factura_bytes > 0),
+  factura_paginas   integer check (factura_paginas is null or factura_paginas > 0),
+  factura_subida_en timestamptz,
+  creado_en         timestamptz not null default now()
+);
+create index if not exists firma_pagos_sobre on web_bonding.firma_pagos (sobre_id, orden);
+create index if not exists firma_pagos_sha256 on web_bonding.firma_pagos (factura_sha256) where factura_sha256 is not null;
+comment on table web_bonding.firma_pagos is 'Plan de pagos y facturas fiscales firmadas de cada sobre (webbonding.net/admin/contratos).';
+
+alter table web_bonding.firma_pagos enable row level security;
+revoke all on web_bonding.firma_pagos from public, anon, authenticated;
+grant select, insert, update, delete on web_bonding.firma_pagos to service_role;
+
 -- ── El bucket privado de los PDF ─────────────────────────────────────────────────────────────────────────────
 do $$
 begin

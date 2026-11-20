@@ -10,7 +10,7 @@ import {
   FiMail, FiMessageCircle, FiRotateCcw, FiShield, FiUploadCloud, FiX,
 } from 'react-icons/fi';
 import {
-  enlaceDocumento, fechaHora, firmar, pedirCodigo, rechazar, sha256Archivo, verSobre, verificar,
+  enlaceDocumento, enlaceFactura, fechaCorta, fechaHora, firmar, pedirCodigo, rechazar, sha256Archivo, verSobre, verificar,
 } from '../lib/firmas';
 import '../assets/Firmar.css';
 
@@ -64,7 +64,7 @@ function Sobre({ token }) {
   if (error) return <Mensaje icono={FiAlertTriangle} tono="mal" titulo="No se pudo abrir" texto={error} />;
   if (!datos) return <p className="fm-cargando">Cargando…</p>;
 
-  const { sobre, yo, documentos, firmantes } = datos;
+  const { sobre, yo, documentos, firmantes, pagos = [] } = datos;
   const ir = (p) => setPaso(p);
   const n = PASOS.indexOf(paso);
 
@@ -77,6 +77,7 @@ function Sobre({ token }) {
             <FiDownload aria-hidden="true" /> Descargar el documento firmado
           </a>
         ) : <p>Cuando firmen todos, te llega por correo el PDF firmado con su constancia. Ese es el original: guárdalo.</p>}
+        <PagosCliente pagos={pagos} token={token} />
         <Firmantes lista={firmantes} />
       </Mensaje>
     );
@@ -87,6 +88,7 @@ function Sobre({ token }) {
     return (
       <Mensaje icono={FiMail} titulo={`Todavía no te toca, ${primerNombre(yo.nombre)}`}
         texto={`Este sobre se firma en orden: primero tiene que firmar ${yo.antes}. Cuando lo haga, te llega un correo y vuelves a este mismo enlace.`}>
+        <PagosCliente pagos={pagos} token={token} />
         <Firmantes lista={firmantes} />
       </Mensaje>
     );
@@ -138,6 +140,7 @@ function Sobre({ token }) {
         <p className="fm-txt">Son cinco pasos y tarda unos tres minutos: lees los documentos, escribes tu cédula, haces tu firma,
           confirmas con un código que te llega a tu correo ({yo.correo}) y aceptas.</p>
         <button type="button" className="fm-btn fm-btn--grande" onClick={() => ir('leer')}>Empezar <FiArrowRight aria-hidden="true" /></button>
+        <PagosCliente pagos={pagos} token={token} />
         <Firmantes lista={firmantes} />
         <button type="button" className="fm-enlace" onClick={() => ir('rechazar')}>No voy a firmar</button>
       </section>
@@ -261,6 +264,37 @@ function Sobre({ token }) {
         )}
       </div>
     </section>
+  );
+}
+
+function PagosCliente({ pagos, token }) {
+  if (!pagos?.length) return null;
+  return (
+    <div className="fm-pagos" aria-label="Plan de pagos y facturas fiscales">
+      <p className="fm-pagos__tit">Pagos y facturas fiscales</p>
+      <ul>
+        {pagos.map((p, i) => (
+          <li key={p.id ?? i} className={p.estado === 'pagado' ? 'is-pagado' : ''}>
+            <div className="fm-pagos__info">
+              <b>{p.titulo}{p.monto ? ` · ${p.monto}` : ''}</b>
+              <i>
+                {p.estado === 'pagado'
+                  ? `Pagado${p.pagado_en ? ` el ${fechaCorta(p.pagado_en)}` : ''}`
+                  : p.fecha_vencimiento ? `Previsto: ${fechaCorta(p.fecha_vencimiento)}` : 'Pendiente'}
+                {p.numero_factura ? ` · ${p.numero_factura}` : ''}
+              </i>
+            </div>
+            {p.factura ? (
+              <a className="fm-btn fm-btn--suave" href={enlaceFactura(token, p.id)} target="_blank" rel="noopener noreferrer">
+                <FiDownload aria-hidden="true" /> Factura (PDF)
+              </a>
+            ) : (
+              <span className="fm-pagos__est">{p.estado === 'pagado' ? 'Pagado' : 'Pendiente'}</span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -413,9 +447,14 @@ function Verificar() {
       {r && (r.encontrado ? (
         <div className="fm-veredicto is-bien">
           <p className="fm-veredicto__titulo"><FiCheckCircle aria-hidden="true" />
-            {r.tipo === 'final' ? 'Es el documento firmado, sin cambios' : `Es el original de «${r.documento}», sin cambios`}</p>
+            {r.tipo === 'final' ? 'Es el documento firmado, sin cambios'
+              : r.tipo === 'factura' ? `Es la factura fiscal registrada («${r.documento}»), sin cambios`
+                : `Es el original de «${r.documento}», sin cambios`}</p>
           <dl className="fm-resumen">
             <div><dt>Sobre</dt><dd>{r.sobre.codigo} · {r.sobre.titulo}</dd></div>
+            {r.tipo === 'factura' && r.factura && (
+              <div><dt>Factura</dt><dd>{r.factura.pago}{r.factura.numero ? ` · ${r.factura.numero}` : ''}{r.factura.pagado_en ? ` · pagado el ${fechaCorta(r.factura.pagado_en)}` : ''}</dd></div>
+            )}
             <div><dt>Estado</dt><dd>{r.sobre.estado === 'completado' ? `Firmado por todos el ${fechaHora(r.sobre.completado_en)}` : r.sobre.estado === 'anulado' ? 'Anulado' : 'Esperando firmas'}</dd></div>
             {r.sello && <div><dt>Sello de tiempo</dt><dd>{r.sello.tsa}, {fechaHora(r.sello.hora)}</dd></div>}
             <div><dt>Firmantes</dt><dd>{r.firmantes.map((f) => `${f.nombre}${f.estado === 'firmado' ? ` (firmó el ${fechaHora(f.firmado_en)})` : ' (sin firmar)'}`).join(' · ')}</dd></div>

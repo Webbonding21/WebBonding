@@ -76,6 +76,7 @@ export async function manejar(req: Request): Promise<Response> {
     const admin = await quienAdmin(req);
     const privadas: Record<string, (c: Fila, x: Ctx & { admin: Fila }, f: FormData | null) => Promise<unknown>> = {
       listar, detalle, guardar, borrar, enviar, recordar, anular, cerrar: cerrarAdmin,
+      guardar_pago: guardarPago, quitar_factura: quitarFactura, borrar_pago: borrarPago,
     };
     if (accion === 'archivo') return await archivo(cuerpo, admin);
     if (privadas[accion]) return json(await privadas[accion](cuerpo, { ...ctx, admin }, formulario));
@@ -137,6 +138,11 @@ export function describir(e: Fila, nombres: Record<string, string>) {
     anulado: `Se anuló el sobre${d.motivo ? `: ${d.motivo}` : ''}`,
     cierre_fallido: 'No se pudo cerrar el documento: se reintenta',
     completado: 'Firmaron todos: se cerró el documento y se selló',
+    pago_factura: `Cargó factura fiscal firmada en «${d.titulo ?? 'un pago'}»${d.numero_factura ? ` (${d.numero_factura})` : ''}${d.nombre ? ` · ${d.nombre}` : ''}`,
+    pago_actualizado: d.eliminado
+      ? `Quitó el pago «${d.titulo ?? 'un pago'}» del plan`
+      : `Actualizó «${d.titulo ?? 'un pago'}» (${d.estado === 'pagado' ? 'pagado' : 'pendiente'}${d.numero_factura ? ` · ${d.numero_factura}` : ''})`,
+    pago_factura_quitada: `Quitó la factura PDF de «${d.titulo ?? 'un pago'}»`,
   };
   return { texto: textos[e.tipo] ?? e.tipo, quien };
 }
@@ -159,6 +165,49 @@ async function firmantesDe(sobre: string) {
 async function documentosDe(sobre: string) {
   return await db()`select * from web_bonding.firma_documentos where sobre_id = ${sobre} order by orden, subido_en`;
 }
+async function pagosDe(sobre: string) {
+  return await db()`select * from web_bonding.firma_pagos where sobre_id = ${sobre} order by orden, creado_en`;
+}
+
+function soloFecha(v: unknown): string | null {
+  if (!v) return null;
+  if (v instanceof Date) return v.toISOString().slice(0, 10);
+  const s = String(v).trim();
+  const m = s.match(/^(\d{4}-\d{2}-\d{2})/);
+  return m ? m[1] : null;
+}
+
+function hoyVE(): string {
+  const p = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Caracas', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
+  const g = (t: string) => p.find((x) => x.type === t)?.value ?? '';
+  return `${g('year')}-${g('month')}-${g('day')}`;
+}
+
+function pagoAdmin(p: Fila) {
+  return {
+    id: p.id, orden: p.orden, titulo: p.titulo,
+    porcentaje: p.porcentaje === null || p.porcentaje === undefined ? null : Number(p.porcentaje),
+    monto: p.monto ?? null, fecha_vencimiento: soloFecha(p.fecha_vencimiento),
+    estado: p.estado, pagado_en: soloFecha(p.pagado_en),
+    numero_factura: p.numero_factura ?? null, nota: p.nota ?? null,
+    tiene_factura: Boolean(p.factura_ruta), factura_nombre: p.factura_nombre ?? null,
+    factura_sha256: p.factura_sha256 ?? null, factura_bytes: p.factura_bytes ?? null,
+    factura_paginas: p.factura_paginas ?? null, factura_subida_en: p.factura_subida_en ?? null,
+  };
+}
+
+function pagoPublico(p: Fila) {
+  return {
+    id: p.id, orden: p.orden, titulo: p.titulo,
+    porcentaje: p.porcentaje === null || p.porcentaje === undefined ? null : Number(p.porcentaje),
+    monto: p.monto ?? null, fecha_vencimiento: soloFecha(p.fecha_vencimiento),
+    estado: p.estado, pagado_en: soloFecha(p.pagado_en),
+    numero_factura: p.numero_factura ?? null, nota: p.nota ?? null,
+    factura: p.factura_ruta ? {
+      nombre: p.factura_nombre, paginas: p.factura_paginas, sha256: p.factura_sha256, subida_en: p.factura_subida_en,
+    } : null,
+  };
+}
 
 // le toca si el sobre está abierto, no firmó ni rechazó y (si van en orden) firmaron todos los de antes
 function turno(f: Fila, todos: Fila[]) {
@@ -170,7 +219,7 @@ function turno(f: Fila, todos: Fila[]) {
 
 async function ver(c: Fila, ctx: Ctx) {
   const f = await porToken(c.token);
-  const [todos, docs] = await Promise.all([firmantesDe(f.sobre_id), documentosDe(f.sobre_id)]);
+  const [todos, docs, pagos] = await Promise.all([firmantesDe(f.sobre_id), documentosDe(f.sobre_id), pagosDe(f.sobre_id)]);
   const { toca, antes } = turno(f, todos);
   if (f.s_estado === 'enviado' && f.estado === 'pendiente') {
     await db().begin(async (tx) => {
@@ -187,6 +236,7 @@ async function ver(c: Fila, ctx: Ctx) {
     },
     firmantes: todos.map((x) => ({ nombre: x.nombre, caracter: x.caracter, estado: x.estado, firmado_en: x.firmado_en, yo: x.id === f.id })),
     documentos: docs.map((d) => ({ id: d.id, nombre: d.nombre, paginas: d.paginas, sha256: d.sha256 })),
+    pagos: pagos.map(pagoPublico),
     canales: avisos.canales().filter((k) => k !== 'whatsapp' || f.telefono),
     consentimiento: CONSENTIMIENTO,
   };
@@ -197,6 +247,12 @@ async function documento(token: string, doc: string, ctx: Ctx) {
   if (doc === 'final') {
     if (!f.s_final_ruta) throw new Fallo(404, 'El documento firmado todavía no está listo.');
     return archivoPdf(await almacen.leer(f.s_final_ruta), `${f.s_codigo} - ${f.s_titulo} (firmado).pdf`);
+  }
+  if (doc.startsWith('pago:')) {
+    const pid = doc.slice(5);
+    const [p] = await db()`select * from web_bonding.firma_pagos where id = ${/^[0-9a-f-]{36}$/.test(pid) ? pid : null} and sobre_id = ${f.sobre_id}`;
+    if (!p?.factura_ruta) throw new Fallo(404, 'Ese pago todavía no tiene factura cargada.');
+    return archivoPdf(await almacen.leer(p.factura_ruta), `${p.factura_nombre || `${f.s_codigo} - ${p.titulo}`}.pdf`);
   }
   const [d] = await db()`select * from web_bonding.firma_documentos where id = ${/^[0-9a-f-]{36}$/.test(doc) ? doc : null} and sobre_id = ${f.sobre_id}`;
   if (!d) throw new Fallo(404, 'Ese documento no está en el sobre.');
@@ -233,7 +289,7 @@ async function codigo(c: Fila, ctx: Ctx) {
   await db()`update web_bonding.firma_firmantes set
       codigo_hash = ${await sha256(`${f.id}:${cod}`)}, codigo_canal = ${canal},
       codigo_vence = now() + make_interval(mins => ${VIDA_CODIGO_MIN}), codigo_fallos = 0,
-      codigos_hora = ${recientes}::timestamptz[] || now()
+      codigos_hora = array(select t from unnest(codigos_hora) t where t > now() - interval '1 hour') || now()
     where id = ${f.id}`;
   if (canal === 'correo') await avisos.enviarCorreo(avisos.correoCodigo({ codigo: f.s_codigo, titulo: f.s_titulo }, f, cod));
   else await avisos.enviarWhatsApp(f.telefono, cod);
@@ -319,11 +375,21 @@ async function verificar(c: Fila) {
   const [porFinal] = await db()`select * from web_bonding.firma_sobres where final_sha256 = ${h}`;
   const [porDoc] = porFinal ? [null] : await db()`select d.nombre, s.* from web_bonding.firma_documentos d
     join web_bonding.firma_sobres s on s.id = d.sobre_id where d.sha256 = ${h} and s.estado <> 'borrador' order by s.creado_en desc limit 1`;
-  const s = porFinal ?? porDoc;
+  const [porFactura] = (porFinal || porDoc) ? [null] : await db()`select p.titulo as p_titulo, p.numero_factura, p.pagado_en,
+      p.factura_nombre, p.factura_subida_en, s.*
+    from web_bonding.firma_pagos p join web_bonding.firma_sobres s on s.id = p.sobre_id
+    where p.factura_sha256 = ${h} and s.estado <> 'borrador' order by p.factura_subida_en desc limit 1`;
+  const s = porFinal ?? porDoc ?? porFactura;
   if (!s) return { encontrado: false };
   const firmantes = await firmantesDe(s.id);
+  const tipo = porFinal ? 'final' : porDoc ? 'original' : 'factura';
   return {
-    encontrado: true, tipo: porFinal ? 'final' : 'original', documento: porDoc?.nombre ?? null,
+    encontrado: true, tipo,
+    documento: porDoc?.nombre ?? (porFactura ? `${porFactura.p_titulo}${porFactura.numero_factura ? ` · ${porFactura.numero_factura}` : ''}` : null),
+    factura: porFactura ? {
+      pago: porFactura.p_titulo, numero: porFactura.numero_factura ?? null,
+      pagado_en: soloFecha(porFactura.pagado_en), subida_en: porFactura.factura_subida_en,
+    } : null,
     sobre: { codigo: s.codigo, titulo: s.titulo, estado: s.estado, enviado_en: s.enviado_en, completado_en: s.completado_en },
     firmantes: firmantes.map((f) => ({ nombre: f.nombre, caracter: f.caracter, estado: f.estado, firmado_en: f.firmado_en })),
     sello: s.sello_tsa ? { tsa: s.sello_tsa, hora: s.sello_en } : null,
@@ -407,6 +473,9 @@ async function listar() {
       (select count(*)::int from web_bonding.firma_documentos d where d.sobre_id = s.id) as documentos,
       (select count(*)::int from web_bonding.firma_firmantes f where f.sobre_id = s.id) as firmantes,
       (select count(*)::int from web_bonding.firma_firmantes f where f.sobre_id = s.id and f.estado = 'firmado') as firmados,
+      (select count(*)::int from web_bonding.firma_pagos p where p.sobre_id = s.id) as pagos,
+      (select count(*)::int from web_bonding.firma_pagos p where p.sobre_id = s.id and p.estado = 'pagado') as pagos_pagados,
+      (select count(*)::int from web_bonding.firma_pagos p where p.sobre_id = s.id and p.factura_ruta is not null) as pagos_facturas,
       (select string_agg(f.nombre, ', ' order by f.orden) from web_bonding.firma_firmantes f where f.sobre_id = s.id) as nombres,
       exists (select 1 from web_bonding.firma_firmantes f where f.sobre_id = s.id and f.estado = 'rechazado') as rechazado
     from web_bonding.firma_sobres s order by s.creado_en desc`;
@@ -414,8 +483,9 @@ async function listar() {
 
 async function detalle(c: Fila) {
   const s = await sobreAdmin(c.id);
-  const [docs, firmantes, eventos] = await Promise.all([
-    documentosDe(s.id), firmantesDe(s.id), db()`select * from web_bonding.firma_eventos where sobre_id = ${s.id} order by id`,
+  const [docs, firmantes, pagos, eventos] = await Promise.all([
+    documentosDe(s.id), firmantesDe(s.id), pagosDe(s.id),
+    db()`select * from web_bonding.firma_eventos where sobre_id = ${s.id} order by id`,
   ]);
   const nombres = Object.fromEntries(firmantes.map((f) => [f.id, f.nombre]));
   const todos = firmantes.map((f) => ({ ...f, s_estado: s.estado, s_en_orden: s.en_orden }));
@@ -428,12 +498,15 @@ async function detalle(c: Fila) {
       firma_metodo: f.firma_metodo, rechazado_en: f.rechazado_en, motivo: f.motivo, trazo: f.firma_trazo,
       enlace: s.estado === 'borrador' ? null : enlaceFirma(f.token), toca: turno(f, todos).toca,
     })),
+    pagos: pagos.map(pagoAdmin),
     eventos: eventos.map((e) => ({ id: Number(e.id), creado_en: e.creado_en, tipo: e.tipo, ip: e.ip, hash: e.hash, ...describir(e, nombres) })),
     canales: avisos.canales(),
   };
 }
 
 const CODIGO = /^[A-Z0-9-]{4,40}$/;
+const UUID = /^[0-9a-f-]{36}$/;
+
 function limpiarFirmantes(lista: unknown) {
   if (!Array.isArray(lista) || !lista.length) throw new Fallo(400, 'Agrega al menos un firmante.');
   if (lista.length > 12) throw new Fallo(400, 'Un sobre lleva hasta 12 firmantes.');
@@ -452,12 +525,58 @@ function limpiarFirmantes(lista: unknown) {
   });
 }
 
+function limpiarUnPago(p: Fila, i: number) {
+  const titulo = String(p.titulo ?? '').trim().slice(0, 120);
+  if (!titulo) throw new Fallo(400, `Falta el nombre del pago ${i + 1}.`);
+  const pctRaw = p.porcentaje === '' || p.porcentaje === null || p.porcentaje === undefined ? null : Number(String(p.porcentaje).replace(',', '.'));
+  if (pctRaw !== null && (Number.isNaN(pctRaw) || pctRaw < 0 || pctRaw > 100)) {
+    throw new Fallo(400, `El porcentaje de «${titulo}» debe estar entre 0 y 100.`);
+  }
+  const fechaVenc = soloFecha(p.fecha_vencimiento);
+  const estado = p.estado === 'pagado' ? 'pagado' : 'pendiente';
+  const pagadoEn = soloFecha(p.pagado_en);
+  return {
+    id: UUID.test(String(p.id ?? '')) ? String(p.id) : null,
+    orden: i,
+    titulo,
+    porcentaje: pctRaw === null ? null : Math.round(pctRaw * 100) / 100,
+    monto: String(p.monto ?? '').trim().slice(0, 60) || null,
+    fecha_vencimiento: fechaVenc,
+    estado,
+    pagado_en: pagadoEn,
+    numero_factura: String(p.numero_factura ?? '').trim().slice(0, 60) || null,
+    nota: String(p.nota ?? '').trim().slice(0, 400) || null,
+  };
+}
+
+function limpiarPagos(lista: unknown) {
+  if (!Array.isArray(lista)) return null;
+  if (lista.length > 24) throw new Fallo(400, 'Un sobre admite hasta 24 pagos.');
+  return lista.map((p: Fila, i: number) => limpiarUnPago(p, i));
+}
+
+async function validarPdf(a: File, nombrePersonalizado?: string) {
+  const bytes = new Uint8Array(await a.arrayBuffer());
+  if (bytes.length > 15 * 1024 * 1024) throw new Fallo(400, `«${a.name}» pesa más de 15 MB.`);
+  if (new TextDecoder().decode(bytes.slice(0, 5)) !== '%PDF-') throw new Fallo(400, `«${a.name}» no es un PDF.`);
+  let paginas = 0;
+  try { paginas = await contarPaginas(bytes); } catch { throw new Fallo(400, `«${a.name}» está dañado o tiene clave: expórtalo de nuevo.`); }
+  return {
+    nombre: (nombrePersonalizado || a.name.replace(/\.pdf$/i, '')).trim().slice(0, 160),
+    bytes: bytes.length,
+    paginas,
+    sha256: await sha256(bytes),
+    datos: bytes,
+  };
+}
+
 async function guardar(c: Fila, ctx: CtxAdmin, form: FormData | null) {
   const codigo = String(c.codigo ?? '').trim().toUpperCase();
   const titulo = String(c.titulo ?? '').trim();
   if (!CODIGO.test(codigo)) throw new Fallo(400, 'El código va en mayúsculas, números y guiones (WB-VGO-001).');
   if (titulo.length < 3) throw new Fallo(400, 'Falta el título del sobre.');
   const firmantes = limpiarFirmantes(c.firmantes);
+  const pagos = c.pagos === undefined ? null : limpiarPagos(c.pagos);
 
   // los PDF nuevos: se revisan y se guardan antes de tocar la base
   const archivos = (form?.getAll('archivo') ?? []).filter((a) => typeof a !== 'string') as File[];
@@ -467,25 +586,24 @@ async function guardar(c: Fila, ctx: CtxAdmin, form: FormData | null) {
   const id: string = previo?.id ?? crypto.randomUUID();
   const nuevos: Fila[] = [];
   for (const [i, a] of archivos.entries()) {
-    const bytes = new Uint8Array(await a.arrayBuffer());
-    if (bytes.length > 15 * 1024 * 1024) throw new Fallo(400, `«${a.name}» pesa más de 15 MB.`);
-    if (new TextDecoder().decode(bytes.slice(0, 5)) !== '%PDF-') throw new Fallo(400, `«${a.name}» no es un PDF.`);
-    let paginas = 0;
-    try { paginas = await contarPaginas(bytes); } catch { throw new Fallo(400, `«${a.name}» está dañado o tiene clave: expórtalo de nuevo.`); }
+    const pdf = await validarPdf(a, nombres[i]);
     const ruta = `${id}/original/${crypto.randomUUID()}.pdf`;
-    nuevos.push({ nombre: (nombres[i] || a.name.replace(/\.pdf$/i, '')).trim().slice(0, 160), ruta, bytes: bytes.length, paginas, sha256: await sha256(bytes), datos: bytes });
+    nuevos.push({ ...pdf, ruta });
   }
   for (const n of nuevos) await almacen.guardar(n.ruta, n.datos);
 
-  const quitar: string[] = Array.isArray(c.quitar) ? c.quitar.filter((x: string) => /^[0-9a-f-]{36}$/.test(x)) : [];
-  let borrarRutas: string[] = [];
+  const quitar: string[] = Array.isArray(c.quitar) ? c.quitar.filter((x: string) => UUID.test(x)) : [];
+  const borrarRutas: string[] = [];
   try {
     await db().begin(async (tx) => {
       if (c.id) {
         await tx`update web_bonding.firma_sobres set codigo = ${codigo}, titulo = ${titulo}, mensaje = ${c.mensaje?.trim() || null},
           en_orden = ${c.en_orden !== false} where id = ${id} and estado = 'borrador'`;
         await tx`delete from web_bonding.firma_firmantes where sobre_id = ${id}`;
-        if (quitar.length) borrarRutas = (await tx`delete from web_bonding.firma_documentos where sobre_id = ${id} and id = any(${quitar}) returning ruta`).map((r) => r.ruta);
+        for (const docId of quitar) {
+          const [r] = await tx`delete from web_bonding.firma_documentos where sobre_id = ${id} and id = ${docId} returning ruta`;
+          if (r?.ruta) borrarRutas.push(r.ruta);
+        }
       } else {
         await tx`insert into web_bonding.firma_sobres (id, codigo, titulo, mensaje, en_orden, creado_por)
           values (${id}, ${codigo}, ${titulo}, ${c.mensaje?.trim() || null}, ${c.en_orden !== false}, ${ctx.admin.id})`;
@@ -499,21 +617,188 @@ async function guardar(c: Fila, ctx: CtxAdmin, form: FormData | null) {
         await tx`insert into web_bonding.firma_documentos (sobre_id, orden, nombre, ruta, sha256, bytes, paginas)
           values (${id}, ${max + 1 + i}, ${n.nombre}, ${n.ruta}, ${n.sha256}, ${n.bytes}, ${n.paginas})`;
       }
+      if (pagos !== null) {
+        const existentes = await tx`select id, factura_ruta from web_bonding.firma_pagos where sobre_id = ${id}`;
+        const existentesIds = new Set(existentes.map((x) => x.id));
+        const conservar = new Set<string>();
+        for (const p of pagos) {
+          if (p.id && existentesIds.has(p.id)) {
+            conservar.add(p.id);
+            await tx`update web_bonding.firma_pagos set orden = ${p.orden}, titulo = ${p.titulo}, porcentaje = ${p.porcentaje},
+                monto = ${p.monto}, fecha_vencimiento = ${p.fecha_vencimiento}, estado = ${p.estado}, pagado_en = ${p.pagado_en},
+                numero_factura = ${p.numero_factura}, nota = ${p.nota}
+              where id = ${p.id} and sobre_id = ${id}`;
+          } else {
+            await tx`insert into web_bonding.firma_pagos (sobre_id, orden, titulo, porcentaje, monto, fecha_vencimiento, estado, pagado_en, numero_factura, nota)
+              values (${id}, ${p.orden}, ${p.titulo}, ${p.porcentaje}, ${p.monto}, ${p.fecha_vencimiento}, ${p.estado}, ${p.pagado_en}, ${p.numero_factura}, ${p.nota})`;
+          }
+        }
+        for (const ex of existentes) {
+          if (!conservar.has(ex.id)) {
+            await tx`delete from web_bonding.firma_pagos where id = ${ex.id} and sobre_id = ${id}`;
+            if (ex.factura_ruta) borrarRutas.push(ex.factura_ruta);
+          }
+        }
+      }
     });
   } catch (e) {
     await almacen.borrar(nuevos.map((n) => n.ruta)).catch(() => {});
     throw e;
   }
-  await almacen.borrar(borrarRutas).catch(() => {});
+  if (borrarRutas.length) await almacen.borrar(borrarRutas).catch(() => {});
   return await detalle({ id });
+}
+
+async function guardarPago(c: Fila, ctx: CtxAdmin, form: FormData | null) {
+  const s = await sobreAdmin(c.sobre_id);
+  if (s.estado === 'anulado') throw new Fallo(409, 'Este sobre está anulado: ya no se cambian sus pagos.');
+
+  const pagoId = UUID.test(String(c.pago_id ?? '')) ? String(c.pago_id) : null;
+  let previo: Fila | null = null;
+  if (pagoId) {
+    const [p] = await db()`select * from web_bonding.firma_pagos where id = ${pagoId} and sobre_id = ${s.id}`;
+    if (!p) throw new Fallo(404, 'Ese pago no está en el sobre.');
+    previo = p;
+  }
+
+  const archivoSubido = (form?.getAll('archivo') ?? []).find((a) => typeof a !== 'string') as File | undefined;
+  const pdf = archivoSubido ? await validarPdf(archivoSubido, typeof c.factura_nombre === 'string' ? c.factura_nombre : undefined) : null;
+
+  // si solo viene un archivo para un pago existente, conserva título/monto/porcentaje del pago
+  const combinado: Fila = previo ? {
+    titulo: c.titulo ?? previo.titulo,
+    porcentaje: c.porcentaje !== undefined ? c.porcentaje : previo.porcentaje,
+    monto: c.monto !== undefined ? c.monto : previo.monto,
+    fecha_vencimiento: c.fecha_vencimiento !== undefined ? c.fecha_vencimiento : previo.fecha_vencimiento,
+    estado: c.estado ?? (pdf ? 'pagado' : previo.estado),
+    pagado_en: c.pagado_en !== undefined ? c.pagado_en : (pdf ? (previo.pagado_en ?? hoyVE()) : previo.pagado_en),
+    numero_factura: c.numero_factura !== undefined ? c.numero_factura : previo.numero_factura,
+    nota: c.nota !== undefined ? c.nota : previo.nota,
+  } : {
+    ...c,
+    estado: c.estado ?? (pdf ? 'pagado' : 'pendiente'),
+    pagado_en: c.pagado_en ?? (pdf ? hoyVE() : null),
+  };
+
+  const limpio = limpiarUnPago(combinado, previo?.orden ?? 0);
+  const idDestino = previo?.id ?? crypto.randomUUID();
+  const nuevaRuta = pdf ? `${s.id}/pagos/${idDestino}/${crypto.randomUUID()}.pdf` : null;
+  if (pdf && nuevaRuta) await almacen.guardar(nuevaRuta, pdf.datos);
+
+  const rutaAnterior = pdf && previo?.factura_ruta ? String(previo.factura_ruta) : null;
+  try {
+    await db().begin(async (tx) => {
+      if (previo) {
+        await tx`update web_bonding.firma_pagos set
+            titulo = ${limpio.titulo}, porcentaje = ${limpio.porcentaje}, monto = ${limpio.monto},
+            fecha_vencimiento = ${limpio.fecha_vencimiento}, estado = ${limpio.estado}, pagado_en = ${limpio.pagado_en},
+            numero_factura = ${limpio.numero_factura}, nota = ${limpio.nota},
+            factura_nombre = ${pdf ? pdf.nombre : previo.factura_nombre},
+            factura_ruta = ${nuevaRuta ?? previo.factura_ruta},
+            factura_sha256 = ${pdf ? pdf.sha256 : previo.factura_sha256},
+            factura_bytes = ${pdf ? pdf.bytes : previo.factura_bytes},
+            factura_paginas = ${pdf ? pdf.paginas : previo.factura_paginas},
+            factura_subida_en = ${pdf ? new Date() : previo.factura_subida_en}
+          where id = ${idDestino} and sobre_id = ${s.id}`;
+      } else {
+        const [{ max }] = await tx`select coalesce(max(orden), -1)::int as max from web_bonding.firma_pagos where sobre_id = ${s.id}`;
+        await tx`insert into web_bonding.firma_pagos (
+            id, sobre_id, orden, titulo, porcentaje, monto, fecha_vencimiento, estado, pagado_en, numero_factura, nota,
+            factura_nombre, factura_ruta, factura_sha256, factura_bytes, factura_paginas, factura_subida_en
+          ) values (
+            ${idDestino}, ${s.id}, ${max + 1}, ${limpio.titulo}, ${limpio.porcentaje}, ${limpio.monto},
+            ${limpio.fecha_vencimiento}, ${limpio.estado}, ${limpio.pagado_en}, ${limpio.numero_factura}, ${limpio.nota},
+            ${pdf?.nombre ?? null}, ${nuevaRuta}, ${pdf?.sha256 ?? null}, ${pdf?.bytes ?? null}, ${pdf?.paginas ?? null},
+            ${pdf ? new Date() : null}
+          )`;
+      }
+      if (s.estado !== 'borrador') {
+        if (pdf) {
+          await registrar(tx, s.id, null, 'pago_factura', {
+            usuario: ctx.admin.correo, pago_id: idDestino, titulo: limpio.titulo, monto: limpio.monto,
+            numero_factura: limpio.numero_factura, pagado_en: limpio.pagado_en,
+            nombre: pdf.nombre, sha256: pdf.sha256, paginas: pdf.paginas, bytes: pdf.bytes,
+          }, ctx);
+        } else {
+          await registrar(tx, s.id, null, 'pago_actualizado', {
+            usuario: ctx.admin.correo, pago_id: idDestino, titulo: limpio.titulo, estado: limpio.estado,
+            pagado_en: limpio.pagado_en, numero_factura: limpio.numero_factura,
+          }, ctx);
+        }
+      }
+    });
+  } catch (e) {
+    if (nuevaRuta) await almacen.borrar([nuevaRuta]).catch(() => {});
+    throw e;
+  }
+  if (rutaAnterior) await almacen.borrar([rutaAnterior]).catch(() => {});
+
+  const errores: string[] = [];
+  if (pdf && c.notificar === true && s.estado !== 'borrador' && avisos.hayCorreo()) {
+    const firmantes = await firmantesDe(s.id);
+    const nombreAdj = `${s.codigo} - ${limpio.titulo}${limpio.numero_factura ? ` - ${limpio.numero_factura}` : ''}.pdf`.replace(/[\\/:*?"<>|]/g, '-');
+    const adjunto = { nombre: nombreAdj, bytes: pdf.datos };
+    for (const f of firmantes) {
+      await avisos.enviarCorreo(avisos.correoFactura(s, f, {
+        titulo: limpio.titulo, monto: limpio.monto, numero_factura: limpio.numero_factura,
+        pagado_en: limpio.pagado_en, sha256: pdf.sha256, paginas: pdf.paginas,
+      }, adjunto)).catch((e) => errores.push(`${f.correo}: ${(e as Error).message}`));
+    }
+  }
+  return { ...(await detalle({ id: s.id })), errores };
+}
+
+async function quitarFactura(c: Fila, ctx: CtxAdmin) {
+  const s = await sobreAdmin(c.sobre_id);
+  if (s.estado === 'anulado') throw new Fallo(409, 'Este sobre está anulado.');
+  const pagoId = UUID.test(String(c.pago_id ?? '')) ? String(c.pago_id) : null;
+  if (!pagoId) throw new Fallo(404, 'Ese pago no está en el sobre.');
+  const [p] = await db()`select * from web_bonding.firma_pagos where id = ${pagoId} and sobre_id = ${s.id}`;
+  if (!p) throw new Fallo(404, 'Ese pago no está en el sobre.');
+  if (!p.factura_ruta) return await detalle({ id: s.id });
+
+  await db().begin(async (tx) => {
+    await tx`update web_bonding.firma_pagos set
+        factura_nombre = null, factura_ruta = null, factura_sha256 = null,
+        factura_bytes = null, factura_paginas = null, factura_subida_en = null
+      where id = ${p.id} and sobre_id = ${s.id}`;
+    if (s.estado !== 'borrador') {
+      await registrar(tx, s.id, null, 'pago_factura_quitada', {
+        usuario: ctx.admin.correo, pago_id: p.id, titulo: p.titulo, sha256_anterior: p.factura_sha256,
+      }, ctx);
+    }
+  });
+  await almacen.borrar([p.factura_ruta]).catch(() => {});
+  return await detalle({ id: s.id });
+}
+
+async function borrarPago(c: Fila, ctx: CtxAdmin) {
+  const s = await sobreAdmin(c.sobre_id);
+  if (s.estado === 'anulado') throw new Fallo(409, 'Este sobre está anulado.');
+  const pagoId = UUID.test(String(c.pago_id ?? '')) ? String(c.pago_id) : null;
+  if (!pagoId) throw new Fallo(404, 'Ese pago no está en el sobre.');
+  const [p] = await db()`select * from web_bonding.firma_pagos where id = ${pagoId} and sobre_id = ${s.id}`;
+  if (!p) throw new Fallo(404, 'Ese pago no está en el sobre.');
+
+  await db().begin(async (tx) => {
+    await tx`delete from web_bonding.firma_pagos where id = ${p.id} and sobre_id = ${s.id}`;
+    if (s.estado !== 'borrador') {
+      await registrar(tx, s.id, null, 'pago_actualizado', {
+        usuario: ctx.admin.correo, pago_id: p.id, titulo: p.titulo, eliminado: true,
+      }, ctx);
+    }
+  });
+  if (p.factura_ruta) await almacen.borrar([p.factura_ruta]).catch(() => {});
+  return await detalle({ id: s.id });
 }
 
 async function borrar(c: Fila) {
   const s = await sobreAdmin(c.id);
   if (s.estado !== 'borrador') throw new Fallo(409, 'Un sobre enviado no se borra: queda su registro. Anúlalo.');
-  const docs = await documentosDe(s.id);
+  const [docs, pagos] = await Promise.all([documentosDe(s.id), pagosDe(s.id)]);
   await db()`delete from web_bonding.firma_sobres where id = ${s.id} and estado = 'borrador'`;
-  await almacen.borrar(docs.map((d) => d.ruta)).catch(() => {});
+  const rutas = [...docs.map((d) => d.ruta), ...pagos.map((p) => p.factura_ruta).filter(Boolean)];
+  if (rutas.length) await almacen.borrar(rutas).catch(() => {});
   return { ok: true };
 }
 
@@ -530,7 +815,7 @@ async function enviar(c: Fila, ctx: CtxAdmin) {
   const s = await sobreAdmin(c.id);
   if (s.estado !== 'borrador') throw new Fallo(409, 'Este sobre ya se envió.');
   if (!avisos.hayCorreo()) throw new Fallo(400, 'Falta configurar el correo de las firmas: sin él no llegan los enlaces ni los códigos.');
-  const [docs, firmantes] = await Promise.all([documentosDe(s.id), firmantesDe(s.id)]);
+  const [docs, firmantes, pagos] = await Promise.all([documentosDe(s.id), firmantesDe(s.id), pagosDe(s.id)]);
   if (!docs.length) throw new Fallo(400, 'El sobre no tiene documentos.');
   if (!firmantes.length) throw new Fallo(400, 'El sobre no tiene firmantes.');
   await db().begin(async (tx) => {
@@ -540,6 +825,13 @@ async function enviar(c: Fila, ctx: CtxAdmin) {
       usuario: ctx.admin.correo, en_orden: s.en_orden,
       documentos: docs.map((d) => ({ id: d.id, nombre: d.nombre, sha256: d.sha256, paginas: d.paginas, bytes: d.bytes })),
       firmantes: firmantes.map((f) => ({ id: f.id, orden: f.orden, nombre: f.nombre, cedula: f.cedula, correo: f.correo, telefono: f.telefono, caracter: f.caracter })),
+      ...(pagos.length ? {
+        pagos: pagos.map((p) => ({
+          id: p.id, titulo: p.titulo, porcentaje: p.porcentaje === null ? null : Number(p.porcentaje), monto: p.monto,
+          fecha_vencimiento: soloFecha(p.fecha_vencimiento), estado: p.estado, pagado_en: soloFecha(p.pagado_en),
+          numero_factura: p.numero_factura, factura_sha256: p.factura_sha256,
+        })),
+      } : {}),
     }, ctx);
   });
   const aInvitar = s.en_orden ? firmantes.slice(0, 1) : firmantes;
@@ -590,7 +882,14 @@ async function archivo(c: Fila, _admin: Fila) {
     return archivoPdf(await almacen.leer(ruta), limpio(`${s.codigo} - ${s.titulo} (firmado).${c.cual === 'final' ? 'pdf' : 'tsr'}`),
       c.cual === 'final' ? 'application/pdf' : 'application/timestamp-reply', true);
   }
-  const [d] = await db()`select * from web_bonding.firma_documentos where id = ${/^[0-9a-f-]{36}$/.test(c.cual) ? c.cual : null} and sobre_id = ${s.id}`;
+  if (String(c.cual ?? '').startsWith('pago:')) {
+    const pid = String(c.cual).slice(5);
+    const [p] = await db()`select * from web_bonding.firma_pagos where id = ${UUID.test(pid) ? pid : null} and sobre_id = ${s.id}`;
+    if (!p?.factura_ruta) throw new Fallo(404, 'Ese pago todavía no tiene factura cargada.');
+    const nombre = p.factura_nombre || `${s.codigo} - ${p.titulo}${p.numero_factura ? ` - ${p.numero_factura}` : ''}`;
+    return archivoPdf(await almacen.leer(p.factura_ruta), limpio(`${nombre}.pdf`), 'application/pdf', true);
+  }
+  const [d] = await db()`select * from web_bonding.firma_documentos where id = ${UUID.test(c.cual) ? c.cual : null} and sobre_id = ${s.id}`;
   if (!d) throw new Fallo(404, 'Ese documento no está en el sobre.');
   return archivoPdf(await almacen.leer(d.ruta), limpio(`${d.nombre}.pdf`), 'application/pdf', true);
 }

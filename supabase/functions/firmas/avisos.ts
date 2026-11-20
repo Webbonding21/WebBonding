@@ -162,6 +162,36 @@ export function correoAnulado(s: Sobre, f: Firmante, motivo: string) {
   };
 }
 
+export function correoFactura(
+  s: Sobre,
+  f: Firmante,
+  pago: { titulo: string; monto?: string | null; numero_factura?: string | null; pagado_en?: string | null; sha256: string; paginas: number },
+  adjunto: Adjunto,
+) {
+  const num = pago.numero_factura ? ` (${pago.numero_factura})` : '';
+  const detalle = [
+    `<b>Sobre:</b> ${esc(s.codigo)} · ${esc(s.titulo)}`,
+    `<b>Pago:</b> ${esc(pago.titulo)}${pago.monto ? ` · ${esc(pago.monto)}` : ''}`,
+    pago.numero_factura ? `<b>Factura fiscal:</b> ${esc(pago.numero_factura)}` : '',
+    pago.pagado_en ? `<b>Fecha de pago:</b> ${esc(pago.pagado_en)}` : '',
+    `<b>Resumen SHA-256:</b> ${pago.sha256}`,
+  ].filter(Boolean).join('<br>');
+  return {
+    para: f.correo,
+    nombre: f.nombre,
+    asunto: `Factura registrada · ${pago.titulo}${num} · ${s.titulo}`,
+    adjuntos: [adjunto],
+    html: marco(
+      'Factura fiscal registrada en tu contrato',
+      `<p>Se registró la factura fiscal firmada por ambas partes correspondiente a <b>${esc(pago.titulo)}</b> de <b>${esc(s.titulo)}</b> (${pago.paginas} ${pago.paginas === 1 ? 'página' : 'páginas'}), dejando constancia del pago y de la entrega de la factura.</p>
+<p style="font-size:13px;background:#F3EFE6;border-radius:10px;padding:12px 14px;word-break:break-all">${detalle}</p>
+<p>Va adjunto el PDF de la factura. Cualquiera puede comprobar que el archivo no ha sido alterado en ${esc(enlaceVerificar())}.</p>`,
+      { texto: 'Comprobar el archivo', url: enlaceVerificar() },
+    ),
+    texto: `Se registró la factura fiscal firmada de «${pago.titulo}» (${s.codigo} · ${s.titulo}).\n${pago.monto ? `Monto: ${pago.monto}\n` : ''}${pago.numero_factura ? `Factura: ${pago.numero_factura}\n` : ''}SHA-256: ${pago.sha256}\nComprobar: ${enlaceVerificar()}`,
+  };
+}
+
 export function correoAlEquipo(asunto: string, texto: string) {
   return { para: RESPONDER_A(), asunto, html: marco(esc(asunto), `<p>${esc(texto).replace(/\n/g, '<br>')}</p>`), texto };
 }
