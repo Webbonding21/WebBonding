@@ -1,14 +1,12 @@
 /* eslint-disable react/prop-types */
-// Panel del equipo (/admin): todo lo de Web Bonding en un solo lugar, con el menú a la izquierda (en el teléfono, detrás
-// del botón de menú). Cada sección de components/admin/secciones.js es una ruta, /admin/<sección>: el resumen, el tablero
-// de tareas estilo Trello, los datos de la web, los leads, el catálogo del cotizador, los contratos para firma electrónica
-// y los usuarios / tipos de acceso; el cotizador y R4 se abren aparte.
-// Cada usuario entra con Supabase Auth y su tipo en public.perfiles → web_bonding.roles define exactamente qué secciones ve
-// y qué datos autoriza la base de datos.
+// Panel del equipo (/admin): PWA instalable, modo oscuro oficial Web Bonding, notificaciones push + campana in-app,
+// paleta de comandos (⌘K), menú lateral plegable (⌘\), tablero de tareas estilo Notion/Trello, leads, contratos y roles.
 import { useCallback, useEffect, useState } from 'react';
 import { Helmet } from 'react-helmet-async';
 import { Link, Navigate, useLocation, useParams } from 'react-router-dom';
-import { FiAlertTriangle, FiArrowLeft, FiArrowUpRight, FiLogOut, FiMenu, FiSidebar, FiX } from 'react-icons/fi';
+import {
+  FiAlertTriangle, FiArrowLeft, FiArrowUpRight, FiBell, FiDownload, FiLogOut, FiMenu, FiMoon, FiSearch, FiSidebar, FiSun, FiX,
+} from 'react-icons/fi';
 import { supabaseR4 } from '../components/r4/r4Api';
 import AccesoEquipo from '../components/AccesoEquipo';
 import CambiarClave from '../components/CambiarClave';
@@ -17,13 +15,17 @@ import Coleccion from '../components/admin/Coleccion';
 import Equipo from '../components/admin/Equipo';
 import Contratos from '../components/admin/Contratos';
 import Tareas from '../components/admin/Tareas';
+import CentroNotificaciones from '../components/admin/CentroNotificaciones';
+import PaletaComandos from '../components/admin/PaletaComandos';
 import PanelLeads from '../components/leads/PanelLeads';
 import { GRUPOS, ROLES, SECCIONES, seccionDe } from '../components/admin/secciones';
 import { DEMO, leadsNuevos, resumenContenido } from '../components/admin/datos';
 import { resumenTareas } from '../lib/tareas';
 import { accesoDe } from '../lib/equipo';
+import { esIOS, esStandalone, listarNotificaciones, registrarSW } from '../lib/pwa';
 import '../assets/Leads.css';
 import '../assets/Admin.css';
+import '../assets/AdminOscuro.css';
 
 // en el modo demo, los enlaces del panel se quedan en el demo
 const aqui = (ruta) => (DEMO && ruta.startsWith('/admin') ? `${ruta}${ruta.includes('?') ? '&' : '?'}demo` : ruta);
@@ -40,7 +42,29 @@ export default function Admin() {
   const [sesion, setSesion] = useState(DEMO ? { user: { id: 'demo', email: 'demo@ejemplo.com' } } : undefined);
   const [sinConexion, setSinConexion] = useState(false);
   const [acceso, setAcceso] = useState(DEMO ? ACCESO_DEMO : null);
+  const [tema, setTema] = useState(() => {
+    try { return localStorage.getItem('wb_panel_tema') || 'oscuro'; } catch { return 'oscuro'; }
+  });
   const usuario = sesion?.user?.id;
+
+  // Aplicar tema Web Bonding en <html> mientras estamos en /admin (cubre portales/drawers) y configurar manifest PWA del panel
+  useEffect(() => {
+    document.documentElement.dataset.wbTema = tema;
+    try { localStorage.setItem('wb_panel_tema', tema); } catch { /* sin storage */ }
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) metaTheme.setAttribute('content', tema === 'oscuro' ? '#0E0E11' : '#F3EFE6');
+    return () => { delete document.documentElement.dataset.wbTema; };
+  }, [tema]);
+
+  useEffect(() => {
+    registrarSW();
+    const linkMan = document.querySelector('link[rel="manifest"]');
+    const prevHref = linkMan?.getAttribute('href');
+    if (linkMan) linkMan.setAttribute('href', '/manifest-admin.webmanifest');
+    return () => { if (linkMan && prevHref) linkMan.setAttribute('href', prevHref); };
+  }, []);
+
+  const alternarTema = useCallback(() => setTema((t) => (t === 'oscuro' ? 'claro' : 'oscuro')), []);
 
   useEffect(() => {
     if (DEMO) return undefined;
@@ -69,7 +93,7 @@ export default function Admin() {
   }, [usuario, cargarAcceso]);
 
   return (
-    <div className="ld ad">
+    <div className="ld ad" data-wb-tema={tema}>
       <Helmet>
         <title>Panel · Web Bonding</title>
         <meta name="robots" content="noindex, nofollow" />
@@ -79,12 +103,12 @@ export default function Admin() {
           <AccesoEquipo titulo="Panel del equipo"
             texto="Entra con tu usuario del equipo de Web Bonding, el mismo del cotizador y R4."
             aviso={sinConexion ? 'No se pudo conectar con la base de datos. Revisa la conexión y vuelve a intentar.' : ''} />
-        ) : <Panel sesion={sesion} acceso={acceso} recargarAcceso={cargarAcceso} />}
+        ) : <Panel sesion={sesion} acceso={acceso} recargarAcceso={cargarAcceso} tema={tema} alternarTema={alternarTema} />}
     </div>
   );
 }
 
-function Panel({ sesion, acceso, recargarAcceso }) {
+function Panel({ sesion, acceso, recargarAcceso, tema, alternarTema }) {
   const { seccion: id = 'inicio' } = useParams();
   const { pathname } = useLocation();
   const seccion = seccionDe(id);
@@ -98,10 +122,15 @@ function Panel({ sesion, acceso, recargarAcceso }) {
   const veWeb = SECCIONES.some((s) => s.grupo === 'web' && puedeVer(s.id));
   const veTareas = puedeVer('tareas');
 
-  const [resumen, setResumen] = useState(null); // { seccion: { total, visibles } }
-  const [nuevos, setNuevos] = useState(null); // leads sin contactar
-  const [tareasRes, setTareasRes] = useState(null); // { pendientes, mias, urgentes, vencidas, proximas }
-  const [menu, setMenu] = useState(false); // el menú en el teléfono
+  const [resumen, setResumen] = useState(null);
+  const [nuevos, setNuevos] = useState(null);
+  const [tareasRes, setTareasRes] = useState(null);
+  const [noLeidas, setNoLeidas] = useState(0);
+  const [notisAbiertas, setNotisAbiertas] = useState(false);
+  const [paletaAbierta, setPaletaAbierta] = useState(false);
+  const [eventoInstalar, setEventoInstalar] = useState(null);
+  const [avisoIOS, setAvisoIOS] = useState(false);
+  const [menu, setMenu] = useState(false);
   const [plegado, setPlegado] = useState(() => {
     try { return localStorage.getItem('wb_panel_lado_cerrado') === '1'; } catch { return false; }
   });
@@ -114,10 +143,36 @@ function Panel({ sesion, acceso, recargarAcceso }) {
     });
   }, []);
 
-  // atajo estilo Notion (⌘\ o Ctrl+\) para abrir/cerrar el menú lateral
+  // Capturar prompt de instalación PWA (Chrome, Edge, Android, Mac)
+  useEffect(() => {
+    const onPrompt = (e) => { e.preventDefault(); setEventoInstalar(e); };
+    const onInstalled = () => setEventoInstalar(null);
+    window.addEventListener('beforeinstallprompt', onPrompt);
+    window.addEventListener('appinstalled', onInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onPrompt);
+      window.removeEventListener('appinstalled', onInstalled);
+    };
+  }, []);
+
+  const mostrarInstalar = Boolean(eventoInstalar) || (esIOS() && !esStandalone());
+  const instalarPwa = useCallback(async () => {
+    if (eventoInstalar) {
+      eventoInstalar.prompt();
+      await eventoInstalar.userChoice.catch(() => {});
+      setEventoInstalar(null);
+      return;
+    }
+    if (esIOS() && !esStandalone()) setAvisoIOS((v) => !v);
+  }, [eventoInstalar]);
+
+  // Atajos globales estilo Notion: ⌘K / Ctrl+K (paleta) y ⌘\ / Ctrl+\ (sidebar)
   useEffect(() => {
     const atajo = (e) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === '\\') {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletaAbierta((v) => !v);
+      } else if ((e.metaKey || e.ctrlKey) && e.key === '\\') {
         e.preventDefault();
         alternarLado();
       }
@@ -126,13 +181,23 @@ function Panel({ sesion, acceso, recargarAcceso }) {
     return () => document.removeEventListener('keydown', atajo);
   }, [alternarLado]);
 
-  // los números del menú: se piden al entrar y después de cada cambio
+  // Los números del menú y notificaciones no leídas
   const refrescar = useCallback(() => {
     if (veWeb) resumenContenido().then(setResumen).catch(() => setResumen((r) => r ?? {}));
     if (venta) leadsNuevos().then(setNuevos).catch(() => {});
     if (veTareas) resumenTareas().then(setTareasRes).catch(() => {});
+    listarNotificaciones(10).then((r) => setNoLeidas(r.no_leidas ?? 0)).catch(() => {});
   }, [veWeb, venta, veTareas]);
+
   useEffect(() => { refrescar(); }, [refrescar]);
+  useEffect(() => {
+    const idInt = setInterval(() => {
+      listarNotificaciones(10).then((r) => setNoLeidas(r.no_leidas ?? 0)).catch(() => {});
+    }, 60000);
+    const alVolver = () => listarNotificaciones(10).then((r) => setNoLeidas(r.no_leidas ?? 0)).catch(() => {});
+    window.addEventListener('focus', alVolver);
+    return () => { clearInterval(idInt); window.removeEventListener('focus', alVolver); };
+  }, []);
 
   useEffect(() => { setMenu(false); window.scrollTo(0, 0); }, [pathname]);
   useEffect(() => {
@@ -164,6 +229,34 @@ function Panel({ sesion, acceso, recargarAcceso }) {
           </button>
           <button type="button" className="pn-lado__cerrar" onClick={() => setMenu(false)} aria-label="Cerrar el menú"><FiX aria-hidden="true" /></button>
         </div>
+
+        {/* Barra rápida: Paleta ⌘K · Notificaciones · Modo oscuro/claro */}
+        <div className="pn-tools">
+          <button type="button" className="pn-tools__cmd" onClick={() => setPaletaAbierta(true)} title="Buscar rápido o ejecutar acción (⌘K)">
+            <FiSearch aria-hidden="true" /> <span>Buscar…</span> <kbd>⌘K</kbd>
+          </button>
+          <button type="button" className="pn-tools__btn" onClick={() => setNotisAbiertas(true)} aria-label="Notificaciones" title="Notificaciones y Push">
+            <FiBell aria-hidden="true" />
+            {noLeidas > 0 && <b className="pn-tools__badge">{noLeidas > 9 ? '9+' : noLeidas}</b>}
+          </button>
+          <button type="button" className="pn-tools__btn" onClick={alternarTema}
+            aria-label={tema === 'oscuro' ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
+            title={tema === 'oscuro' ? 'Modo claro' : 'Modo oscuro Web Bonding'}>
+            {tema === 'oscuro' ? <FiSun aria-hidden="true" /> : <FiMoon aria-hidden="true" />}
+          </button>
+        </div>
+
+        {mostrarInstalar && (
+          <button type="button" className="pn-instalar" onClick={instalarPwa}>
+            <FiDownload aria-hidden="true" />
+            <span>{eventoInstalar ? 'Instalar app (PWA)' : 'Instalar en iPhone'}</span>
+          </button>
+        )}
+        {avisoIOS && (
+          <p className="pn-nota" style={{ margin: '0 4px 10px', fontSize: '.76rem', color: 'rgba(243,239,230,.8)' }}>
+            En Safari toca <b>Compartir</b> y luego <b>«Añadir a pantalla de inicio»</b> para abrir como app y activar notificaciones push.
+          </p>
+        )}
 
         <nav className="pn-nav">
           {mias.filter((s) => !s.grupo).map((s) => (
@@ -218,9 +311,18 @@ function Panel({ sesion, acceso, recargarAcceso }) {
             <FiMenu aria-hidden="true" />
           </button>
           <span className="pn-tope__titulo">{seccion.id === 'inicio' ? 'Panel' : seccion.nombre}</span>
-          {nuevos > 0 && seccion.id !== 'leads' && venta && (
-            <Link to={aqui('/admin/leads?estado=nuevo')} className="pn-tope__nuevos">{nuevos} {nuevos === 1 ? 'lead nuevo' : 'leads nuevos'}</Link>
-          )}
+          <div className="pn-tope__acc">
+            <button type="button" className="pn-tope__btn" onClick={() => setPaletaAbierta(true)} aria-label="Buscar rápido">
+              <FiSearch aria-hidden="true" />
+            </button>
+            <button type="button" className="pn-tope__btn" onClick={() => setNotisAbiertas(true)} aria-label="Notificaciones">
+              <FiBell aria-hidden="true" />
+              {noLeidas > 0 && <b className="pn-tools__badge">{noLeidas > 9 ? '9+' : noLeidas}</b>}
+            </button>
+            <button type="button" className="pn-tope__btn" onClick={alternarTema} aria-label="Cambiar tema">
+              {tema === 'oscuro' ? <FiSun aria-hidden="true" /> : <FiMoon aria-hidden="true" />}
+            </button>
+          </div>
         </header>
 
         <main className={`pn-main${seccion.vista === 'tareas' ? ' pn-main--ancho' : ''}`} key={seccion.id}>
@@ -239,6 +341,26 @@ function Panel({ sesion, acceso, recargarAcceso }) {
                     : <Coleccion seccion={seccion} alCambiar={refrescar} />}
         </main>
       </div>
+
+      <CentroNotificaciones
+        abierto={notisAbiertas}
+        cerrar={() => setNotisAbiertas(false)}
+        aqui={aqui}
+        alActualizarConteo={setNoLeidas}
+      />
+      <PaletaComandos
+        abierta={paletaAbierta}
+        cerrar={() => setPaletaAbierta(false)}
+        secciones={mias}
+        aqui={aqui}
+        tema={tema}
+        alternarTema={alternarTema}
+        alternarLado={alternarLado}
+        abrirNotis={() => setNotisAbiertas(true)}
+        puedeInstalar={mostrarInstalar}
+        instalarPwa={instalarPwa}
+        puedeTareas={veTareas}
+      />
     </div>
   );
 }

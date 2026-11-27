@@ -1067,6 +1067,17 @@ async function ejecutarRecordatoriosPagos(opts: { forzar?: boolean; soloConsulta
 
   await db()`update web_bonding.firma_pagos set ultimo_recordatorio_en = now() where id = any(${idsIncluidos}::uuid[])`;
 
+  // También registra notificación in-app + Web Push para los administradores (el trigger pg_net envía el push)
+  const resumenPush = [
+    listos.length ? `${listos.length} listo${listos.length === 1 ? '' : 's'} para cobrar` : '',
+    faltaAvance.length ? `${faltaAvance.length} avance${faltaAvance.length === 1 ? '' : 's'} por entregar` : '',
+  ].filter(Boolean).join(' · ');
+  await db()`
+    insert into web_bonding.notificaciones (usuario_id, tipo, titulo, cuerpo, ruta)
+    select p.id, 'pago_recordatorio', 'Recordatorio de pagos de contratos', ${resumenPush || 'Revisa los vencimientos de hoy.'}, '/admin/contratos'
+      from public.perfiles p
+     where p.rol = 'admin'`.catch(() => {});
+
   return {
     ok: true,
     hoy,

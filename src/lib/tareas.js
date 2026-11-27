@@ -31,13 +31,20 @@ let DEMO_TAREAS = [
     descripcion: 'Revisar borrador WB-CSI-2026-001 (3 cuotas) y pulsar Enviar a firmar.',
     asignado_a: 'demo', proyecto: 'Carlos Sierra', prioridad: 'alta', fecha_limite: '2026-11-28',
     checklist: [{ id: 'k1', texto: 'Revisar 3 PDFs', hecha: true }, { id: 'k2', texto: 'Enviar sobre', hecha: false }],
-    etiquetas: ['Contrato'],
+    etiquetas: ['Contrato'], tiempo_seg: 2700, comentarios_count: 1,
   },
   {
     id: 't2', columna_id: 'c2', orden: 1, titulo: 'Entregar 1.º avance App Dueño y Chofer',
     descripcion: 'Marcar avance entregado en /admin/contratos al subir el build de prueba.',
     asignado_a: 'demo', proyecto: 'ViaGO', prioridad: 'urgente', fecha_limite: '2026-11-28',
-    checklist: [], etiquetas: ['App'],
+    checklist: [], etiquetas: ['App'], tiempo_seg: 5400, comentarios_count: 0,
+  },
+];
+let DEMO_COMENTARIOS = [
+  {
+    id: 'cm1', tarea_id: 't1', autor_id: 'demo', autor_nombre: 'Williams Briceño',
+    autor_color: '#2E37FF', texto: 'Los 3 PDFs ya están ajustados a 3 cuotas (40/40/20).',
+    created_at: new Date().toISOString(),
   },
 ];
 let DEMO_VISTAS = [
@@ -197,7 +204,7 @@ export async function guardarTarea(id, datos) {
       return id;
     }
     const nid = `t-${Date.now()}`;
-    DEMO_TAREAS.push({ id: nid, orden: DEMO_TAREAS.length + 1, checklist: [], etiquetas: [], ...datos });
+    DEMO_TAREAS.push({ id: nid, orden: DEMO_TAREAS.length + 1, checklist: [], etiquetas: [], tiempo_seg: 0, comentarios_count: 0, ...datos });
     return nid;
   }
   const { data, error } = await supabaseR4.rpc('guardar_tarea', { p_id: id, p_datos: datos });
@@ -232,5 +239,83 @@ export async function resumenTareas() {
   }
   const { data, error } = await supabaseR4.rpc('resumen_tareas');
   if (error) return null;
+  return data;
+}
+
+// ── Comentarios, cronómetro de tiempo y duplicado de tareas (supabase/panel_pro.sql) ────────────────────────
+export async function listarComentariosTarea(tareaId) {
+  if (DEMO) return DEMO_COMENTARIOS.filter((c) => c.tarea_id === tareaId);
+  const { data, error } = await supabaseR4.rpc('comentarios_tarea', { p_tarea_id: tareaId });
+  if (error) throw error;
+  return data ?? [];
+}
+
+export async function agregarComentarioTarea(tareaId, texto) {
+  if (DEMO) {
+    const id = `cm-${Date.now()}`;
+    DEMO_COMENTARIOS.push({
+      id, tarea_id: tareaId, autor_id: 'demo', autor_nombre: 'Williams Briceño',
+      autor_color: '#2E37FF', texto: String(texto || '').trim(), created_at: new Date().toISOString(),
+    });
+    const t = DEMO_TAREAS.find((x) => x.id === tareaId);
+    if (t) t.comentarios_count = (t.comentarios_count ?? 0) + 1;
+    return id;
+  }
+  const { data, error } = await supabaseR4.rpc('agregar_comentario_tarea', {
+    p_tarea_id: tareaId,
+    p_texto: texto,
+  });
+  if (error) throw error;
+  return data;
+}
+
+export async function borrarComentarioTarea(id) {
+  if (DEMO) {
+    const c = DEMO_COMENTARIOS.find((x) => x.id === id);
+    DEMO_COMENTARIOS = DEMO_COMENTARIOS.filter((x) => x.id !== id);
+    if (c) {
+      const t = DEMO_TAREAS.find((x) => x.id === c.tarea_id);
+      if (t) t.comentarios_count = Math.max(0, (t.comentarios_count ?? 1) - 1);
+    }
+    return;
+  }
+  const { error } = await supabaseR4.rpc('borrar_comentario_tarea', { p_id: id });
+  if (error) throw error;
+}
+
+export async function sumarTiempoTarea(tareaId, segundos) {
+  const seg = Math.max(1, Math.min(86400, Math.round(Number(segundos) || 0)));
+  if (DEMO) {
+    const t = DEMO_TAREAS.find((x) => x.id === tareaId);
+    if (t) t.tiempo_seg = (t.tiempo_seg ?? 0) + seg;
+    return t?.tiempo_seg ?? seg;
+  }
+  const { data, error } = await supabaseR4.rpc('sumar_tiempo_tarea', {
+    p_tarea_id: tareaId,
+    p_segundos: seg,
+  });
+  if (error) throw error;
+  return data;
+}
+
+export async function duplicarTarea(tareaId) {
+  if (DEMO) {
+    const orig = DEMO_TAREAS.find((x) => x.id === tareaId);
+    if (!orig) throw new Error('Esa tarea ya no existe.');
+    const nid = `t-${Date.now()}`;
+    DEMO_TAREAS.push({
+      ...orig,
+      id: nid,
+      titulo: `${orig.titulo} (copia)`.slice(0, 180),
+      checklist: (orig.checklist ?? []).map((x) => ({ ...x, hecha: false })),
+      etiquetas: [...(orig.etiquetas ?? [])],
+      tiempo_seg: 0,
+      comentarios_count: 0,
+      orden: DEMO_TAREAS.length + 1,
+    });
+    return nid;
+  }
+  const { data, error } = await supabaseR4.rpc('duplicar_tarea', { p_tarea_id: tareaId });
+  if (error) throw error;
   return data;
 }

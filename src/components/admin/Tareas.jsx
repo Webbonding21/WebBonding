@@ -4,14 +4,16 @@
 // Estado, Proyecto, Responsable, Prioridad o Etiqueta (Tag), filtrar combinando propiedades, ordenar y guardar pestañas
 // personalizadas en Supabase (web_bonding.tareas_vistas).
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   FiAlertTriangle, FiArrowLeft, FiArrowRight, FiBookmark, FiCalendar, FiCheck, FiCheckSquare, FiChevronDown,
-  FiChevronLeft, FiChevronRight, FiColumns, FiEdit2, FiEyeOff, FiFolder, FiGrid, FiLayers, FiList, FiPlus,
-  FiRefreshCw, FiSearch, FiTag, FiTrash2, FiUser, FiX,
+  FiChevronLeft, FiChevronRight, FiClock, FiColumns, FiCopy, FiEdit2, FiEyeOff, FiFolder, FiGrid, FiLayers, FiList,
+  FiMessageSquare, FiPlay, FiPlus, FiRefreshCw, FiSearch, FiSend, FiSquare, FiTag, FiTrash2, FiUser, FiX,
 } from 'react-icons/fi';
 import {
-  borrarColumnaTarea, borrarTarea, borrarVistaTarea, cargarTableroTareas, guardarColumnaTarea, guardarTarea,
-  guardarVistaTarea, miembrosEquipo, moverTarea,
+  agregarComentarioTarea, borrarColumnaTarea, borrarComentarioTarea, borrarTarea, borrarVistaTarea,
+  cargarTableroTareas, duplicarTarea, guardarColumnaTarea, guardarTarea, guardarVistaTarea, listarComentariosTarea,
+  miembrosEquipo, moverTarea, sumarTiempoTarea,
 } from '../../lib/tareas';
 import { mensajeDeError } from './datos';
 import '../../assets/Tareas.css';
@@ -92,7 +94,47 @@ const fechaCorta = (ymd) => {
   });
 };
 
+const CLAVE_CRONO = 'wb_admin_crono';
+
+const formatoTiempo = (seg, detallado = false) => {
+  const n = Math.max(0, Math.floor(Number(seg) || 0));
+  const h = Math.floor(n / 3600);
+  const m = Math.floor((n % 3600) / 60);
+  const s = n % 60;
+  if (detallado) {
+    if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
+  if (n === 0) return '';
+  if (h > 0) return m > 0 ? `${h}h ${m}m` : `${h}h`;
+  if (m > 0) return `${m}m`;
+  return '<1m';
+};
+
+const fechaHoraCorta = (iso) => {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const diffMin = Math.floor((Date.now() - d.getTime()) / 60000);
+  if (diffMin < 1) return 'Ahora';
+  if (diffMin < 60) return `Hace ${diffMin} min`;
+  const diffH = Math.floor(diffMin / 60);
+  if (diffH < 24) return `Hace ${diffH} h`;
+  return d.toLocaleDateString('es-VE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+};
+
+const leerCronoGuardado = () => {
+  try {
+    const raw = window.localStorage.getItem(CLAVE_CRONO);
+    if (!raw) return null;
+    const obj = JSON.parse(raw);
+    if (obj?.tareaId && typeof obj.inicioMs === 'number' && Date.now() - obj.inicioMs < 86400000) return obj;
+  } catch { /* sin storage */ }
+  return null;
+};
+
 export default function Tareas({ yo, alCambiar }) {
+  const [searchParams, setSearchParams] = useSearchParams();
   const [columnas, setColumnas] = useState([]);
   const [tareas, setTareas] = useState([]);
   const [vistasGuardadas, setVistasGuardadas] = useState([]);
@@ -144,6 +186,24 @@ export default function Tareas({ yo, alCambiar }) {
   // drag & drop
   const [arrastrando, setArrastrando] = useState(null);
   const [sobreGrupo, setSobreGrupo] = useState(null);
+
+  // cronómetro de tiempo en vivo (persiste en localStorage por si cambias de sección)
+  const [crono, setCrono] = useState(leerCronoGuardado);
+  const [ahoraMs, setAhoraMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    try {
+      if (crono) window.localStorage.setItem(CLAVE_CRONO, JSON.stringify(crono));
+      else window.localStorage.removeItem(CLAVE_CRONO);
+    } catch { /* sin storage */ }
+  }, [crono]);
+
+  useEffect(() => {
+    if (!crono) return undefined;
+    setAhoraMs(Date.now());
+    const id = window.setInterval(() => setAhoraMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [crono]);
 
   const cargar = useCallback(async () => {
     setCargando(true);
@@ -461,7 +521,7 @@ export default function Tareas({ yo, alCambiar }) {
   };
 
   // abrir panel lateral para editar o crear tarea con prellenados inteligentes
-  const abrirDrawer = (tarea = null, pre = {}) => {
+  const abrirDrawer = useCallback((tarea = null, pre = {}) => {
     if (tarea) {
       setEditando({
         ...tarea,
@@ -486,7 +546,97 @@ export default function Tareas({ yo, alCambiar }) {
       checklist: [],
       etiquetas: pre.etiquetas ?? (filtroEtiqueta !== 'todas' && filtroEtiqueta !== '__sin' ? [filtroEtiqueta] : []),
     });
+  }, [columnas, miembros, filtroDueno, yo, filtroProyecto, filtroPrio, filtroEtiqueta]);
+
+  // abrir nueva tarea al venir desde ⌘K (/admin/tareas?nueva=1)
+  useEffect(() => {
+    if (searchParams.get('nueva') === '1' && columnas.length > 0) {
+      abrirDrawer(null);
+      setSearchParams({}, { replace: true });
+    }
+  }, [searchParams, columnas.length, abrirDrawer, setSearchParams]);
+
+  // atajo de teclado N → Nueva tarea (cuando no se está escribiendo ni hay modales abiertos)
+  useEffect(() => {
+    const alTecla = (e) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.key.toLowerCase() !== 'n') return;
+      if (editando || colEdit || guardandoVistaForm || rapidaGrupo || !columnas.length) return;
+      const tag = document.activeElement?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || document.activeElement?.isContentEditable) return;
+      e.preventDefault();
+      abrirDrawer(null);
+    };
+    window.addEventListener('keydown', alTecla);
+    return () => window.removeEventListener('keydown', alTecla);
+  }, [editando, colEdit, guardandoVistaForm, rapidaGrupo, columnas.length, abrirDrawer]);
+
+  // helpers de cronómetro (segundos totales = guardados + corrida activa)
+  const tareaCrono = useMemo(
+    () => (crono ? tareas.find((t) => t.id === crono.tareaId) ?? null : null),
+    [crono, tareas],
+  );
+
+  // si la tarea del cronómetro ya no existe tras cargar, limpiar
+  useEffect(() => {
+    if (!cargando && crono && !tareas.some((t) => t.id === crono.tareaId)) {
+      setCrono(null);
+    }
+  }, [cargando, crono, tareas]);
+
+  const segundosDeTarea = (t) => (
+    (Number(t?.tiempo_seg) || 0)
+    + (crono?.tareaId === t?.id ? Math.max(0, Math.floor((ahoraMs - crono.inicioMs) / 1000)) : 0)
+  );
+
+  const sumarTiempo = async (tareaId, seg) => {
+    const add = Math.max(1, Math.min(86400, Math.round(Number(seg) || 0)));
+    setTareas((l) => l.map((x) => (x.id === tareaId ? { ...x, tiempo_seg: (Number(x.tiempo_seg) || 0) + add } : x)));
+    setEditando((ed) => (ed?.id === tareaId ? { ...ed, tiempo_seg: (Number(ed.tiempo_seg) || 0) + add } : ed));
+    try {
+      const total = await sumarTiempoTarea(tareaId, add);
+      if (typeof total === 'number') {
+        setTareas((l) => l.map((x) => (x.id === tareaId ? { ...x, tiempo_seg: total } : x)));
+        setEditando((ed) => (ed?.id === tareaId ? { ...ed, tiempo_seg: total } : ed));
+      }
+    } catch (e) {
+      setError(mensajeDeError(e));
+    }
   };
+
+  const detenerCrono = async () => {
+    if (!crono) return;
+    const actual = crono;
+    const elapsed = Math.max(1, Math.round((Date.now() - actual.inicioMs) / 1000));
+    setCrono(null);
+    await sumarTiempo(actual.tareaId, elapsed);
+    setAviso(`Tiempo registrado: +${formatoTiempo(elapsed, true)}.`);
+  };
+
+  const alternarCrono = async (tarea, e) => {
+    if (e) e.stopPropagation();
+    if (!tarea?.id) return;
+    if (crono?.tareaId === tarea.id) {
+      await detenerCrono();
+      return;
+    }
+    if (crono) {
+      const prev = crono;
+      const elapsed = Math.max(1, Math.round((Date.now() - prev.inicioMs) / 1000));
+      setCrono({ tareaId: tarea.id, inicioMs: Date.now() });
+      await sumarTiempo(prev.tareaId, elapsed);
+      return;
+    }
+    setCrono({ tareaId: tarea.id, inicioMs: Date.now() });
+    setAhoraMs(Date.now());
+  };
+
+  const ajustarConteoComentarios = (tareaId, delta) => {
+    setTareas((l) => l.map((x) => (
+      x.id === tareaId ? { ...x, comentarios_count: Math.max(0, (Number(x.comentarios_count) || 0) + delta) } : x
+    )));
+  };
+
+  const esAdmin = mapaMiembros[yo]?.rol === 'admin';
 
   // creación rápida dentro de cualquier grupo
   const abrirRapida = (grupo) => {
@@ -584,14 +734,28 @@ export default function Tareas({ yo, alCambiar }) {
           <button type="button" className="ld-btn" onClick={() => setColEdit({ id: null, nombre: '', color: '#2E37FF', es_final: false })}>
             <FiPlus aria-hidden="true" /> Estado
           </button>
-          <button type="button" className="ld-btn ld-btn--primario" onClick={() => abrirDrawer(null)} disabled={!columnas.length}>
-            <FiPlus aria-hidden="true" /> Nueva tarea
+          <button type="button" className="ld-btn ld-btn--primario" onClick={() => abrirDrawer(null)} disabled={!columnas.length} title="Crear tarea (tecla N)">
+            <FiPlus aria-hidden="true" /> Nueva tarea <kbd className="tb-kbd">N</kbd>
           </button>
         </div>
       </div>
 
       {error && <p className="ld-error" role="alert"><FiAlertTriangle aria-hidden="true" /> {error}</p>}
       {aviso && <p className="pn-aviso" role="status"><FiCheck aria-hidden="true" /> {aviso}</p>}
+
+      {tareaCrono && (
+        <div className="tb-crono-bar" role="status">
+          <span className="tb-crono-bar__pulso" aria-hidden="true" />
+          <button type="button" className="tb-crono-bar__tit" onClick={() => abrirDrawer(tareaCrono)}>
+            <b>{tareaCrono.titulo}</b>
+            {tareaCrono.proyecto && <span>· {tareaCrono.proyecto}</span>}
+          </button>
+          <strong className="tb-crono-bar__reloj">{formatoTiempo(segundosDeTarea(tareaCrono), true)}</strong>
+          <button type="button" className="ld-btn ld-btn--primario tb-crono-bar__btn" onClick={detenerCrono}>
+            <FiSquare aria-hidden="true" /> Detener y guardar
+          </button>
+        </div>
+      )}
 
       {/* ── 1. Pestañas de vistas estilo Notion (Base + Vistas guardadas + Guardar vista) ── */}
       <div className="nt-tabs" role="tablist" aria-label="Vistas de tareas">
@@ -836,6 +1000,9 @@ export default function Tareas({ yo, alCambiar }) {
           abrirRapida={abrirRapida}
           crearRapida={crearRapida}
           guardandoRapida={guardandoRapida}
+          crono={crono}
+          segundosDeTarea={segundosDeTarea}
+          alternarCrono={alternarCrono}
         />
       ) : tipoVista === 'table' ? (
         <VistaTabla
@@ -848,6 +1015,9 @@ export default function Tareas({ yo, alCambiar }) {
           toggleColapsar={toggleColapsar}
           actualizarCampo={actualizarCampo}
           abrirDrawer={abrirDrawer}
+          crono={crono}
+          segundosDeTarea={segundosDeTarea}
+          alternarCrono={alternarCrono}
         />
       ) : tipoVista === 'list' ? (
         <VistaLista
@@ -858,6 +1028,9 @@ export default function Tareas({ yo, alCambiar }) {
           colapsados={colapsados}
           toggleColapsar={toggleColapsar}
           abrirDrawer={abrirDrawer}
+          crono={crono}
+          segundosDeTarea={segundosDeTarea}
+          alternarCrono={alternarCrono}
         />
       ) : (
         <VistaCalendario
@@ -881,6 +1054,13 @@ export default function Tareas({ yo, alCambiar }) {
           miembros={miembros}
           proyectos={proyectosSugeridos}
           tagsExistentes={tagsReales}
+          yo={yo}
+          esAdmin={esAdmin}
+          cronoActivo={crono?.tareaId === editando.id}
+          segundosTotales={segundosDeTarea(editando)}
+          alAlternarCrono={() => alternarCrono(editando)}
+          alSumarTiempo={(seg) => sumarTiempo(editando.id, seg)}
+          alCambiarComentarios={(delta) => ajustarConteoComentarios(editando.id, delta)}
           cerrar={() => setEditando(null)}
           alGuardar={async (id, datos) => {
             await guardarTarea(id, datos);
@@ -889,7 +1069,15 @@ export default function Tareas({ yo, alCambiar }) {
             await cargar();
             notificarCambio();
           }}
+          alDuplicar={async (id) => {
+            await duplicarTarea(id);
+            setEditando(null);
+            setAviso('Tarea duplicada en la misma columna.');
+            await cargar();
+            notificarCambio();
+          }}
           alBorrar={async (id) => {
+            if (crono?.tareaId === id) setCrono(null);
             await borrarTarea(id);
             setEditando(null);
             setAviso('Tarea eliminada.');
@@ -907,6 +1095,7 @@ function VistaTablero({
   grupos, agrupar, mapaCols, mapaMiembros, miembros, arrastrando, sobreGrupo, setArrastrando, setSobreGrupo,
   moverAGrupo, moverPaso, abrirDrawer, setColEdit, rapidaGrupo, rapidaTit, rapidaAsig, rapidaProy,
   setRapidaTit, setRapidaAsig, setRapidaProy, setRapidaGrupo, abrirRapida, crearRapida, guardandoRapida,
+  crono, segundosDeTarea, alternarCrono,
 }) {
   return (
     <div className="tb-tablero">
@@ -950,10 +1139,13 @@ function VistaTablero({
                 const dias = colObj?.es_final ? null : diasHasta(t.fecha_limite);
                 const totalCheck = Array.isArray(t.checklist) ? t.checklist.length : 0;
                 const hechasCheck = totalCheck ? t.checklist.filter((x) => x.hecha).length : 0;
+                const comN = Number(t.comentarios_count) || 0;
+                const segT = segundosDeTarea(t);
+                const cronoOn = crono?.tareaId === t.id;
                 return (
                   <article
                     key={t.id}
-                    className={`tb-card${arrastrando === t.id ? ' is-arrastrando' : ''}`}
+                    className={`tb-card${arrastrando === t.id ? ' is-arrastrando' : ''}${cronoOn ? ' is-crono' : ''}`}
                     draggable
                     onDragStart={(e) => {
                       e.dataTransfer.effectAllowed = 'move';
@@ -976,7 +1168,7 @@ function VistaTablero({
 
                     <h3 className="tb-card__tit">{t.titulo}</h3>
 
-                    {(t.fecha_limite || totalCheck > 0) && (
+                    {(t.fecha_limite || totalCheck > 0 || comN > 0 || segT > 0 || cronoOn) && (
                       <div className="tb-card__meta">
                         {t.fecha_limite && (
                           <span className={`tb-fecha${dias !== null && dias < 0 ? ' is-vencida' : dias !== null && dias <= 1 ? ' is-pronto' : ''}`}>
@@ -987,6 +1179,16 @@ function VistaTablero({
                         {totalCheck > 0 && (
                           <span className={`tb-chk${hechasCheck === totalCheck ? ' is-ok' : ''}`}>
                             <FiCheckSquare aria-hidden="true" /> {hechasCheck}/{totalCheck}
+                          </span>
+                        )}
+                        {comN > 0 && (
+                          <span className="tb-com-badge" title={`${comN} comentario${comN === 1 ? '' : 's'}`}>
+                            <FiMessageSquare aria-hidden="true" /> {comN}
+                          </span>
+                        )}
+                        {(segT > 0 || cronoOn) && (
+                          <span className={`tb-tiempo-pill${cronoOn ? ' is-activo' : ''}`}>
+                            <FiClock aria-hidden="true" /> {formatoTiempo(segT, cronoOn)}
                           </span>
                         )}
                       </div>
@@ -1002,6 +1204,12 @@ function VistaTablero({
                         <span className="tb-dueno is-vacio">Sin asignar</span>
                       )}
                       <div className="tb-mover" onClick={(e) => e.stopPropagation()}>
+                        <button type="button" className={`tb-mover__btn tb-timer-btn${cronoOn ? ' is-activo' : ''}`}
+                          title={cronoOn ? 'Detener y guardar tiempo' : 'Iniciar cronómetro'}
+                          aria-label={cronoOn ? 'Detener cronómetro' : 'Iniciar cronómetro'}
+                          onClick={(e) => alternarCrono(t, e)}>
+                          {cronoOn ? <FiSquare aria-hidden="true" /> : <FiPlay aria-hidden="true" />}
+                        </button>
                         {gIdx > 0 && (
                           <button type="button" className="tb-mover__btn" title={`Mover a ${grupos[gIdx - 1].nombre}`}
                             aria-label={`Mover a ${grupos[gIdx - 1].nombre}`} onClick={() => moverPaso(t, -1)}>
@@ -1061,7 +1269,10 @@ function VistaTablero({
 }
 
 // ── VISTA 2: TABLA ESTILO NOTION (edición rápida en línea + grupos colapsables) ──────────────────────────────
-function VistaTabla({ grupos, agrupar, columnas, miembros, mapaCols, colapsados, toggleColapsar, actualizarCampo, abrirDrawer }) {
+function VistaTabla({
+  grupos, agrupar, columnas, miembros, mapaCols, colapsados, toggleColapsar, actualizarCampo, abrirDrawer,
+  crono, segundosDeTarea, alternarCrono,
+}) {
   const preDeGrupo = (g) => {
     if (agrupar === 'estado') return { columna_id: g.id };
     if (agrupar === 'proyecto') return { proyecto: g.valor ?? '' };
@@ -1104,16 +1315,20 @@ function VistaTabla({ grupos, agrupar, columnas, miembros, mapaCols, colapsados,
                       <th>Prioridad</th>
                       <th>Etiquetas</th>
                       <th>Fecha límite</th>
+                      <th>Tiempo</th>
                     </tr>
                   </thead>
                   <tbody>
                     {g.items.length === 0 ? (
-                      <tr><td colSpan={7} className="nt-tabla__vacio">Sin tareas en este grupo.</td></tr>
+                      <tr><td colSpan={8} className="nt-tabla__vacio">Sin tareas en este grupo.</td></tr>
                     ) : g.items.map((t) => {
                       const colObj = mapaCols[t.columna_id];
                       const dias = colObj?.es_final ? null : diasHasta(t.fecha_limite);
                       const totalCheck = Array.isArray(t.checklist) ? t.checklist.length : 0;
                       const hechasCheck = totalCheck ? t.checklist.filter((x) => x.hecha).length : 0;
+                      const comN = Number(t.comentarios_count) || 0;
+                      const segT = segundosDeTarea(t);
+                      const cronoOn = crono?.tareaId === t.id;
                       return (
                         <tr key={t.id}>
                           <td className="nt-td-tit">
@@ -1122,6 +1337,11 @@ function VistaTabla({ grupos, agrupar, columnas, miembros, mapaCols, colapsados,
                               {totalCheck > 0 && (
                                 <span className={`tb-chk${hechasCheck === totalCheck ? ' is-ok' : ''}`}>
                                   <FiCheckSquare aria-hidden="true" /> {hechasCheck}/{totalCheck}
+                                </span>
+                              )}
+                              {comN > 0 && (
+                                <span className="tb-com-badge" title={`${comN} comentario${comN === 1 ? '' : 's'}`}>
+                                  <FiMessageSquare aria-hidden="true" /> {comN}
                                 </span>
                               )}
                             </button>
@@ -1165,6 +1385,14 @@ function VistaTabla({ grupos, agrupar, columnas, miembros, mapaCols, colapsados,
                               aria-label="Fecha límite"
                               onChange={(e) => actualizarCampo(t, { fecha_limite: e.target.value || null })} />
                           </td>
+                          <td>
+                            <button type="button" className={`tb-tiempo-btn${cronoOn ? ' is-activo' : ''}`}
+                              title={cronoOn ? 'Detener y guardar tiempo' : 'Iniciar cronómetro'}
+                              onClick={(e) => alternarCrono(t, e)}>
+                              {cronoOn ? <FiSquare aria-hidden="true" /> : <FiPlay aria-hidden="true" />}
+                              <span>{segT > 0 || cronoOn ? formatoTiempo(segT, cronoOn) : 'Iniciar'}</span>
+                            </button>
+                          </td>
                         </tr>
                       );
                     })}
@@ -1180,7 +1408,10 @@ function VistaTabla({ grupos, agrupar, columnas, miembros, mapaCols, colapsados,
 }
 
 // ── VISTA 3: LISTA COMPACTA ESTILO NOTION (agrupada y colapsable) ────────────────────────────────────────────
-function VistaLista({ grupos, agrupar, mapaCols, mapaMiembros, colapsados, toggleColapsar, abrirDrawer }) {
+function VistaLista({
+  grupos, agrupar, mapaCols, mapaMiembros, colapsados, toggleColapsar, abrirDrawer,
+  crono, segundosDeTarea, alternarCrono,
+}) {
   const preDeGrupo = (g) => {
     if (agrupar === 'estado') return { columna_id: g.id };
     if (agrupar === 'proyecto') return { proyecto: g.valor ?? '' };
@@ -1222,8 +1453,11 @@ function VistaLista({ grupos, agrupar, mapaCols, mapaMiembros, colapsados, toggl
                   const dias = colObj?.es_final ? null : diasHasta(t.fecha_limite);
                   const totalCheck = Array.isArray(t.checklist) ? t.checklist.length : 0;
                   const hechasCheck = totalCheck ? t.checklist.filter((x) => x.hecha).length : 0;
+                  const comN = Number(t.comentarios_count) || 0;
+                  const segT = segundosDeTarea(t);
+                  const cronoOn = crono?.tareaId === t.id;
                   return (
-                    <li key={t.id}>
+                    <li key={t.id} className="nt-lista__li">
                       <button type="button" className="nt-lista__row" onClick={() => abrirDrawer(t)}>
                         <span className="nt-lista__tit">
                           <span className="tb-col__dot" style={{ background: colObj?.color ?? '#2E37FF' }} aria-hidden="true" />
@@ -1241,6 +1475,16 @@ function VistaLista({ grupos, agrupar, mapaCols, mapaMiembros, colapsados, toggl
                               <FiCheckSquare aria-hidden="true" /> {hechasCheck}/{totalCheck}
                             </span>
                           )}
+                          {comN > 0 && (
+                            <span className="tb-com-badge" title={`${comN} comentario${comN === 1 ? '' : 's'}`}>
+                              <FiMessageSquare aria-hidden="true" /> {comN}
+                            </span>
+                          )}
+                          {(segT > 0 || cronoOn) && (
+                            <span className={`tb-tiempo-pill${cronoOn ? ' is-activo' : ''}`}>
+                              <FiClock aria-hidden="true" /> {formatoTiempo(segT, cronoOn)}
+                            </span>
+                          )}
                           {t.fecha_limite && (
                             <span className={`tb-fecha${dias !== null && dias < 0 ? ' is-vencida' : dias !== null && dias <= 1 ? ' is-pronto' : ''}`}>
                               <FiCalendar aria-hidden="true" /> {fechaCorta(t.fecha_limite)}
@@ -1253,6 +1497,12 @@ function VistaLista({ grupos, agrupar, mapaCols, mapaMiembros, colapsados, toggl
                             </span>
                           ) : <span className="tb-dueno is-vacio">Sin asignar</span>}
                         </span>
+                      </button>
+                      <button type="button" className={`tb-mover__btn tb-timer-btn nt-lista__play${cronoOn ? ' is-activo' : ''}`}
+                        title={cronoOn ? 'Detener y guardar tiempo' : 'Iniciar cronómetro'}
+                        aria-label={cronoOn ? 'Detener cronómetro' : 'Iniciar cronómetro'}
+                        onClick={(e) => alternarCrono(t, e)}>
+                        {cronoOn ? <FiSquare aria-hidden="true" /> : <FiPlay aria-hidden="true" />}
                       </button>
                     </li>
                   );
@@ -1370,18 +1620,71 @@ function VistaCalendario({ tareas, mapaCols, mapaMiembros, calMes, setCalMes, ab
 }
 
 // ── Panel lateral para crear o editar una tarea ──────────────────────────────────────────────────────────────
-function DrawerTarea({ inicial, columnas, miembros, proyectos, tagsExistentes, cerrar, alGuardar, alBorrar }) {
+function DrawerTarea({
+  inicial, columnas, miembros, proyectos, tagsExistentes, yo, esAdmin,
+  cronoActivo, segundosTotales, alAlternarCrono, alSumarTiempo, alCambiarComentarios,
+  cerrar, alGuardar, alDuplicar, alBorrar,
+}) {
   const [f, setF] = useState(inicial);
   const [nuevoItem, setNuevoItem] = useState('');
   const [nuevaEtq, setNuevaEtq] = useState('');
   const [guardando, setGuardando] = useState(false);
   const [err, setErr] = useState('');
 
+  // comentarios de la tarea (solo cuando ya existe)
+  const [comentarios, setComentarios] = useState([]);
+  const [cargandoCom, setCargandoCom] = useState(Boolean(inicial?.id));
+  const [nuevoCom, setNuevoCom] = useState('');
+  const [enviandoCom, setEnviandoCom] = useState(false);
+  const [errCom, setErrCom] = useState('');
+
   useEffect(() => {
     const tecla = (e) => { if (e.key === 'Escape') cerrar(); };
     document.addEventListener('keydown', tecla);
     return () => document.removeEventListener('keydown', tecla);
   }, [cerrar]);
+
+  const cargarComentarios = useCallback(async () => {
+    if (!inicial?.id) return;
+    setCargandoCom(true);
+    try {
+      const lista = await listarComentariosTarea(inicial.id);
+      setComentarios(lista);
+      setErrCom('');
+    } catch (e) {
+      setErrCom(mensajeDeError(e));
+    }
+    setCargandoCom(false);
+  }, [inicial?.id]);
+
+  useEffect(() => { cargarComentarios(); }, [cargarComentarios]);
+
+  const publicarComentario = async () => {
+    const txt = nuevoCom.trim();
+    if (!f.id || !txt || enviandoCom) return;
+    setEnviandoCom(true);
+    setErrCom('');
+    try {
+      await agregarComentarioTarea(f.id, txt);
+      setNuevoCom('');
+      if (alCambiarComentarios) alCambiarComentarios(1);
+      await cargarComentarios();
+    } catch (e) {
+      setErrCom(mensajeDeError(e));
+    }
+    setEnviandoCom(false);
+  };
+
+  const eliminarComentario = async (c) => {
+    if (!window.confirm('¿Eliminar este comentario?')) return;
+    try {
+      await borrarComentarioTarea(c.id);
+      setComentarios((l) => l.filter((x) => x.id !== c.id));
+      if (alCambiarComentarios) alCambiarComentarios(-1);
+    } catch (e) {
+      setErrCom(mensajeDeError(e));
+    }
+  };
 
   const set = (k, v) => setF((x) => ({ ...x, [k]: v }));
 
@@ -1430,6 +1733,13 @@ function DrawerTarea({ inicial, columnas, miembros, proyectos, tagsExistentes, c
     }
   };
 
+  const duplicar = async () => {
+    if (!f.id) return;
+    setGuardando(true);
+    setErr('');
+    try { await alDuplicar(f.id); } catch (error) { setErr(mensajeDeError(error)); setGuardando(false); }
+  };
+
   const borrar = async () => {
     if (!f.id || !window.confirm(`¿Eliminar la tarea «${f.titulo}»?`)) return;
     setGuardando(true);
@@ -1453,6 +1763,26 @@ function DrawerTarea({ inicial, columnas, miembros, proyectos, tagsExistentes, c
         </div>
 
         <div className="pn-panel__cuerpo">
+          {f.id && (
+            <div className={`tb-crono-caja${cronoActivo ? ' is-activo' : ''}`}>
+              <div className="tb-crono-caja__info">
+                <FiClock aria-hidden="true" />
+                <div>
+                  <span>Tiempo trabajado</span>
+                  <strong>{segundosTotales > 0 || cronoActivo ? formatoTiempo(segundosTotales, cronoActivo) : '00:00'}</strong>
+                </div>
+              </div>
+              <div className="tb-crono-caja__acc">
+                <button type="button" className={`ld-btn${cronoActivo ? ' ld-btn--primario' : ''}`} onClick={alAlternarCrono}>
+                  {cronoActivo ? <><FiSquare aria-hidden="true" /> Detener</> : <><FiPlay aria-hidden="true" /> Iniciar</>}
+                </button>
+                <button type="button" className="ld-btn" title="Sumar 15 minutos manualmente" onClick={() => alSumarTiempo(900)}>
+                  +15m
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="pn-campos" style={{ marginTop: 0 }}>
             <label className="pn-campo">
               <span className="pn-campo__nombre">Título de la tarea</span>
@@ -1568,6 +1898,64 @@ function DrawerTarea({ inicial, columnas, miembros, proyectos, tagsExistentes, c
                 </div>
               )}
             </div>
+
+            {/* Hilo de comentarios (notifica Push automáticamente al responsable y creador) */}
+            {f.id && (
+              <div className="pn-campo tb-comentarios">
+                <span className="pn-campo__nombre">
+                  <FiMessageSquare aria-hidden="true" style={{ verticalAlign: '-2px', marginRight: 5 }} />
+                  Comentarios {comentarios.length > 0 && <span className="pn-opcional">({comentarios.length})</span>}
+                </span>
+                {errCom && <p className="ld-error" role="alert"><FiAlertTriangle aria-hidden="true" /> {errCom}</p>}
+                {cargandoCom ? (
+                  <p className="tb-com-vacio">Cargando comentarios…</p>
+                ) : comentarios.length === 0 ? (
+                  <p className="tb-com-vacio">Sin comentarios aún. Escribe un avance o aviso para el responsable.</p>
+                ) : (
+                  <ul className="tb-com-lista">
+                    {comentarios.map((c) => {
+                      const puedeBorrar = esAdmin || c.autor_id === yo;
+                      return (
+                        <li key={c.id} className="tb-com-item">
+                          <span className="tb-av tb-av--sm" style={{ background: c.autor_color || '#2E37FF' }}>
+                            {iniciales(c.autor_nombre)}
+                          </span>
+                          <div className="tb-com-item__body">
+                            <div className="tb-com-item__cab">
+                              <b>{c.autor_nombre}</b>
+                              <time>{fechaHoraCorta(c.created_at)}</time>
+                              {puedeBorrar && (
+                                <button type="button" className="tb-com-del" title="Borrar comentario"
+                                  aria-label="Borrar comentario" onClick={() => eliminarComentario(c)}>
+                                  <FiTrash2 aria-hidden="true" />
+                                </button>
+                              )}
+                            </div>
+                            <p>{c.texto}</p>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+
+                <div className="tb-com-form">
+                  <textarea className="ld-campo" rows={2} maxLength={2000}
+                    placeholder="Escribe un comentario… (⌘+Enter para enviar)"
+                    value={nuevoCom} onChange={(e) => setNuevoCom(e.target.value)}
+                    onKeyDown={(e) => {
+                      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                        e.preventDefault();
+                        publicarComentario();
+                      }
+                    }} />
+                  <button type="button" className="ld-btn ld-btn--primario tb-com-enviar"
+                    disabled={enviandoCom || !nuevoCom.trim()} onClick={publicarComentario}>
+                    <FiSend aria-hidden="true" /> {enviandoCom ? 'Enviando…' : 'Comentar'}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
 
@@ -1575,8 +1963,12 @@ function DrawerTarea({ inicial, columnas, miembros, proyectos, tagsExistentes, c
           {err && <p className="ld-error" role="alert"><FiAlertTriangle aria-hidden="true" /> {err}</p>}
           <div className="pn-panel__botones">
             {f.id && (
-              <button type="button" className="pn-ico pn-ico--quitar" title="Eliminar tarea" aria-label="Eliminar tarea"
-                disabled={guardando} onClick={borrar}><FiTrash2 aria-hidden="true" /></button>
+              <>
+                <button type="button" className="pn-ico pn-ico--quitar" title="Eliminar tarea" aria-label="Eliminar tarea"
+                  disabled={guardando} onClick={borrar}><FiTrash2 aria-hidden="true" /></button>
+                <button type="button" className="pn-ico" title="Duplicar tarea" aria-label="Duplicar tarea"
+                  disabled={guardando} onClick={duplicar}><FiCopy aria-hidden="true" /></button>
+              </>
             )}
             <span className="pn-panel__espacio" />
             <button type="button" className="ld-btn pn-panel__cancelar" onClick={cerrar} disabled={guardando}>Cancelar</button>

@@ -238,9 +238,68 @@
   font: inherit; font-size: .74rem; font-weight: 600; cursor: pointer; }
 .nt-tag-sug button:hover { border-color: var(--electric); color: var(--electric); background: #eef0ff; }
 
+/* ── Cronómetro, atajo N, comentarios y tiempo trabajado ── */
+.tb-kbd { display: inline-grid; place-items: center; min-width: 18px; height: 18px; margin-left: 4px; padding: 0 4px;
+  border-radius: 5px; background: rgba(255, 255, 255, .2); font-family: var(--font-mono); font-size: .68rem; font-weight: 700; }
+
+.tb-crono-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 14px; border: 1.5px solid var(--electric);
+  border-radius: 14px; background: linear-gradient(90deg, rgba(46, 55, 255, .1), rgba(123, 47, 190, .08)); }
+.tb-crono-bar__pulso { width: 10px; height: 10px; border-radius: 50%; background: var(--coral); flex: none;
+  animation: tb-latido 1.4s ease-in-out infinite; }
+@keyframes tb-latido { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.35); opacity: .55; } }
+.tb-crono-bar__tit { display: inline-flex; align-items: center; gap: 6px; flex: 1 1 200px; min-width: 0; padding: 0; border: 0;
+  background: none; color: inherit; font: inherit; font-size: .88rem; text-align: left; cursor: pointer; }
+.tb-crono-bar__tit b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tb-crono-bar__tit span { color: var(--ink-60); font-size: .8rem; white-space: nowrap; }
+.tb-crono-bar__reloj { font-family: var(--font-mono); font-size: 1rem; font-weight: 800; color: var(--electric); }
+.tb-crono-bar__btn { padding: .42em .9em; font-size: .8rem; }
+
+.tb-card.is-crono { border-color: var(--electric); box-shadow: 0 0 0 2px rgba(46, 55, 255, .18); }
+.tb-com-badge, .tb-tiempo-pill { display: inline-flex; align-items: center; gap: 4px; padding: .15em .5em; border-radius: 6px;
+  background: var(--paper); color: var(--ink-60); font-weight: 600; white-space: nowrap; }
+.tb-tiempo-pill { font-family: var(--font-mono); font-size: .72rem; }
+.tb-tiempo-pill.is-activo { background: #e8ebff; color: #1d2cd6; }
+.tb-timer-btn.is-activo { border-color: var(--coral) !important; background: #fdecea !important; color: #b42318 !important; }
+
+.tb-tiempo-btn { display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; border: 1px solid var(--line-light); border-radius: 8px;
+  background: var(--paper); color: var(--ink); font-family: var(--font-mono); font-size: .76rem; font-weight: 700; cursor: pointer; white-space: nowrap; }
+.tb-tiempo-btn:hover { border-color: var(--electric); color: var(--electric); background: #eef0ff; }
+.tb-tiempo-btn.is-activo { border-color: var(--coral); background: #fdecea; color: #b42318; }
+
+.nt-lista__li { display: flex; align-items: center; gap: 6px; padding-right: 10px; }
+.nt-lista__li .nt-lista__row { flex: 1; min-width: 0; }
+.nt-lista__play { flex: none; }
+
+.tb-crono-caja { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px;
+  padding: 11px 14px; border: 1px solid var(--line-light); border-radius: 13px; background: #f6f4ee; }
+.tb-crono-caja.is-activo { border-color: var(--electric); background: #eef0ff; }
+.tb-crono-caja__info { display: flex; align-items: center; gap: 10px; }
+.tb-crono-caja__info svg { font-size: 1.25rem; color: var(--electric); flex: none; }
+.tb-crono-caja__info span { display: block; font-size: .72rem; font-weight: 600; color: var(--ink-60); text-transform: uppercase; letter-spacing: .04em; }
+.tb-crono-caja__info strong { font-family: var(--font-mono); font-size: 1.12rem; }
+.tb-crono-caja__acc { display: flex; align-items: center; gap: 6px; }
+.tb-crono-caja__acc .ld-btn { padding: .42em .85em; font-size: .8rem; }
+
+.tb-comentarios { margin-top: 8px; padding-top: 14px; border-top: 1px solid var(--line-light); }
+.tb-com-vacio { margin: 4px 0 10px; font-size: .82rem; color: var(--ink-60); }
+.tb-com-lista { list-style: none; margin: 6px 0 12px; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.tb-com-item { display: flex; align-items: flex-start; gap: 9px; padding: 9px 11px; border: 1px solid var(--line-light); border-radius: 11px; background: #fff; }
+.tb-com-item__body { flex: 1; min-width: 0; }
+.tb-com-item__cab { display: flex; align-items: center; gap: 8px; margin-bottom: 3px; }
+.tb-com-item__cab b { font-size: .82rem; }
+.tb-com-item__cab time { font-size: .72rem; color: var(--ink-60); }
+.tb-com-del { margin-left: auto; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px;
+  background: none; color: var(--ink-60); font-size: .78rem; cursor: pointer; opacity: .65; }
+.tb-com-del:hover { opacity: 1; background: rgba(180, 35, 24, .12); color: #b42318; }
+.tb-com-item__body p { margin: 0; font-size: .85rem; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tb-com-form { display: flex; flex-direction: column; gap: 8px; }
+.tb-com-form textarea { margin: 0; resize: vertical; min-height: 62px; }
+.tb-com-enviar { align-self: flex-end; padding: .48em 1em; font-size: .82rem; }
+
 @media (max-width: 760px) {
   .tb-col { flex: 0 0 84vw; min-width: 265px; }
   .nt-cal-grid { min-width: 640px; }
   .nt-cal-wrap { overflow-x: auto; }
   .nt-cal-add { opacity: 1; }
+  .tb-kbd { display: none; }
 }

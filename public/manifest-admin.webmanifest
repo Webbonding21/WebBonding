@@ -1,0 +1,23 @@
+{
+  "id": "/admin",
+  "name": "Web Bonding · Panel",
+  "short_name": "WB Panel",
+  "description": "Panel interno de Web Bonding: tareas estilo Notion/Trello, leads, contratos y equipo.",
+  "start_url": "/admin/tareas",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0E0E11",
+  "theme_color": "#0E0E11",
+  "lang": "es-VE",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Tareas", "short_name": "Tareas", "url": "/admin/tareas", "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Contratos", "short_name": "Contratos", "url": "/admin/contratos", "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Leads", "short_name": "Leads", "url": "/admin/leads", "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }] }
+  ]
+}
