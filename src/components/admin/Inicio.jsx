@@ -1,6 +1,6 @@
 /* eslint-disable react/prop-types */
-// El resumen del panel /admin: los números del día (leads nuevos y los que van tarde, clientes, lo que hay en la web), los
-// últimos leads y cada sección de la web con lo que tiene. Todo lleva a donde se cambia.
+// El resumen del panel /admin: tareas pendientes del equipo, números del día (leads, clientes, contenido web) y accesos
+// directos según las secciones permitidas para el tipo de usuario actual.
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { FiAlertCircle, FiArrowRight, FiArrowUpRight } from 'react-icons/fi';
@@ -10,8 +10,15 @@ import { SECCIONES } from './secciones';
 const numero = (n) => (n ?? 0).toLocaleString('es-VE');
 const ocultos = (n) => (n > 0 ? `${numero(n)} ${n === 1 ? 'oculto' : 'ocultos'}` : '');
 
-export default function Inicio({ rol, resumen, aqui }) {
-  const venta = rol === 'admin' || rol === 'ventas';
+export default function Inicio({ acceso, resumen, tareasResumen, aqui }) {
+  const rol = acceso?.rol ?? 'lectura';
+  const secs = acceso?.secciones ?? [];
+  const puede = (id) => rol === 'admin' || secs.includes(id);
+  const venta = puede('leads');
+  const veTareas = puede('tareas');
+  const vePortafolio = puede('portafolio');
+  const web = SECCIONES.filter((s) => s.grupo === 'web' && puede(s.id));
+
   const [cuenta, setCuenta] = useState(null);
   const [ultimos, setUltimos] = useState(null);
   const [ahora] = useState(() => Date.now());
@@ -24,7 +31,6 @@ export default function Inicio({ rol, resumen, aqui }) {
     return () => { vivo = false; };
   }, [venta]);
 
-  const web = SECCIONES.filter((s) => s.grupo === 'web' && s.roles.includes(rol));
   const hoy = new Date().toLocaleDateString('es-VE', { weekday: 'long', day: 'numeric', month: 'long' });
 
   return (
@@ -36,28 +42,45 @@ export default function Inicio({ rol, resumen, aqui }) {
         </div>
       </div>
 
-      {!venta && (
-        <p className="pn-nota">Tu usuario es de solo lectura: tienes las <a href="/r4apertura">Cuentas R4</a>. Para más, pídele el rol a Williams.</p>
+      {!venta && !veTareas && !web.length && (
+        <p className="pn-nota">Tu usuario ({acceso?.rol_nombre ?? rol}) tiene acceso a las <a href="/r4apertura">Cuentas R4</a>. Para más secciones, pídele permiso a Williams.</p>
       )}
 
-      {venta && (
+      {(venta || veTareas || vePortafolio) && (
         <div className="pn-kpis">
-          <Link to={aqui('/admin/leads?estado=nuevo')} className={`pn-kpi${cuenta?.nuevo ? ' pn-kpi--coral' : ''}`}>
-            <span>Leads nuevos</span>
-            <b>{cuenta ? numero(cuenta.nuevo) : '…'}</b>
-            <small>{cuenta?.urgentes ? <><FiAlertCircle aria-hidden="true" /> {numero(cuenta.urgentes)} sin contactar hace más de 1 h</> : 'Ninguno va tarde'}</small>
-          </Link>
-          <Link to={aqui('/admin/leads?estado=propuesta')} className="pn-kpi">
-            <span>Con propuesta</span>
-            <b>{cuenta ? numero(cuenta.propuesta) : '…'}</b>
-            <small>{cuenta ? `${numero(cuenta.contactado)} contactados` : ''}</small>
-          </Link>
-          <Link to={aqui('/admin/leads?estado=cliente')} className="pn-kpi">
-            <span>Clientes</span>
-            <b>{cuenta ? numero(cuenta.cliente) : '…'}</b>
-            <small>{cuenta ? `de ${numero(cuenta.todos)} leads` : ''}</small>
-          </Link>
-          {rol === 'admin' && (
+          {veTareas && (
+            <Link to={aqui('/admin/tareas')} className={`pn-kpi${(tareasResumen?.vencidas ?? 0) > 0 ? ' pn-kpi--coral' : ''}`}>
+              <span>Tareas pendientes</span>
+              <b>{tareasResumen ? numero(tareasResumen.pendientes) : '…'}</b>
+              <small>
+                {tareasResumen
+                  ? (tareasResumen.vencidas > 0
+                    ? <><FiAlertCircle aria-hidden="true" /> {numero(tareasResumen.vencidas)} vencida{tareasResumen.vencidas === 1 ? '' : 's'} · {numero(tareasResumen.mias)} tuyas</>
+                    : `${numero(tareasResumen.mias)} asignadas a ti`)
+                  : ''}
+              </small>
+            </Link>
+          )}
+          {venta && (
+            <>
+              <Link to={aqui('/admin/leads?estado=nuevo')} className={`pn-kpi${cuenta?.nuevo ? ' pn-kpi--coral' : ''}`}>
+                <span>Leads nuevos</span>
+                <b>{cuenta ? numero(cuenta.nuevo) : '…'}</b>
+                <small>{cuenta?.urgentes ? <><FiAlertCircle aria-hidden="true" /> {numero(cuenta.urgentes)} sin contactar hace más de 1 h</> : 'Ninguno va tarde'}</small>
+              </Link>
+              <Link to={aqui('/admin/leads?estado=propuesta')} className="pn-kpi">
+                <span>Con propuesta</span>
+                <b>{cuenta ? numero(cuenta.propuesta) : '…'}</b>
+                <small>{cuenta ? `${numero(cuenta.contactado)} contactados` : ''}</small>
+              </Link>
+              <Link to={aqui('/admin/leads?estado=cliente')} className="pn-kpi">
+                <span>Clientes</span>
+                <b>{cuenta ? numero(cuenta.cliente) : '…'}</b>
+                <small>{cuenta ? `de ${numero(cuenta.todos)} leads` : ''}</small>
+              </Link>
+            </>
+          )}
+          {vePortafolio && (
             <Link to={aqui('/admin/portafolio')} className="pn-kpi">
               <span>Videos en el portafolio</span>
               <b>{resumen?.portafolio ? numero(resumen.portafolio.visibles) : '…'}</b>
@@ -79,6 +102,32 @@ export default function Inicio({ rol, resumen, aqui }) {
       )}
 
       <div className="pn-inicio__grid">
+        {veTareas && (
+          <section className="pn-bloque">
+            <div className="pn-bloque__cab">
+              <h2>Tareas pendientes</h2>
+              <Link to={aqui('/admin/tareas')}>Abrir tablero <FiArrowRight aria-hidden="true" /></Link>
+            </div>
+            {!tareasResumen ? <p className="pn-nota">Cargando…</p> : !(tareasResumen.proximas ?? []).length ? (
+              <p className="pn-nota">No hay tareas pendientes. <Link to={aqui('/admin/tareas')}>Crea la primera en el tablero</Link>.</p>
+            ) : (
+              <ul className="pn-ultimos">
+                {tareasResumen.proximas.map((t) => (
+                  <li key={t.id}>
+                    <Link to={aqui('/admin/tareas')}>
+                      <span>
+                        <b>{t.titulo}</b>
+                        <em>{[t.proyecto, t.asignado_nombre ? `De ${t.asignado_nombre}` : 'Sin asignar', t.fecha_limite].filter(Boolean).join(' · ')}</em>
+                      </span>
+                      <i className="pn-rol-chip" style={{ borderLeft: `3px solid ${t.columna_color || '#2E37FF'}` }}>{t.columna}</i>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
+
         {venta && (
           <section className="pn-bloque">
             <div className="pn-bloque__cab">
@@ -100,7 +149,7 @@ export default function Inicio({ rol, resumen, aqui }) {
           </section>
         )}
 
-        {rol === 'admin' && (
+        {web.length > 0 && (
           <section className="pn-bloque">
             <div className="pn-bloque__cab">
               <h2>La web</h2>

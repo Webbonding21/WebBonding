@@ -2,7 +2,7 @@ import React, { createContext, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { FaArrowLeft, FaLock, FaSignOutAlt } from 'react-icons/fa';
 import { supabaseR4 } from './r4/r4Api';
-import { ROLES_VENTAS, rolDe } from '../lib/equipo';
+import { accesoDe } from '../lib/equipo';
 import AccesoEquipo from './AccesoEquipo';
 import '../assets/CotizadorGate.css';
 
@@ -49,10 +49,11 @@ export default function CotizadorGate({ children }) {
   useEffect(() => {
     let vivo = true;
     const revisar = async (sesion) => {
-      const rol = await rolDe(sesion).catch(() => null);
+      const acceso = await accesoDe(sesion).catch(() => null);
       if (!vivo) return;
-      setEquipo(sesion && ROLES_VENTAS.includes(rol) ? { email: sesion.user.email, rol } : null);
-      setSinRol(Boolean(sesion) && !ROLES_VENTAS.includes(rol));
+      const permitido = Boolean(acceso && (acceso.rol === 'admin' || acceso.secciones?.includes('cotizador') || acceso.secciones?.includes('leads')));
+      setEquipo(sesion && permitido ? { email: sesion.user.email, rol: acceso.rol } : null);
+      setSinRol(Boolean(sesion) && !permitido);
     };
     supabaseR4.auth.getSession().then(({ data }) => revisar(data.session)).catch(() => {});
     const { data: sub } = supabaseR4.auth.onAuthStateChange((_e, s) => { setTimeout(() => revisar(s), 0); });

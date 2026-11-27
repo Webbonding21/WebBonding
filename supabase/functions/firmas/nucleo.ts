@@ -124,8 +124,13 @@ async function quienAdmin(req: Request): Promise<Fila> {
   });
   if (!r.ok) throw new Fallo(401, 'Tu sesión venció: entra de nuevo.');
   const u = await r.json();
-  const [p] = await db()`select rol from public.perfiles where id = ${u.id}`;
-  if (p?.rol !== 'admin') throw new Fallo(403, 'Los contratos solo los maneja un administrador.');
+  const [p] = await db()`
+    select p.rol, r.secciones
+    from public.perfiles p
+    left join web_bonding.roles r on r.codigo = p.rol
+    where p.id = ${u.id}`;
+  const puede = p?.rol === 'admin' || (Array.isArray(p?.secciones) && p.secciones.includes('contratos'));
+  if (!puede) throw new Fallo(403, 'No tienes permiso para manejar los contratos.');
   return { id: u.id, correo: u.email };
 }
 

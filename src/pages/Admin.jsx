@@ -1,12 +1,10 @@
 /* eslint-disable react/prop-types */
 // Panel del equipo (/admin): todo lo de Web Bonding en un solo lugar, con el menú a la izquierda (en el teléfono, detrás
-// del botón de menú). Cada sección de components/admin/secciones.js es una ruta, /admin/<sección>: el resumen, los datos
-// de la web (portafolio, apps, proyectos, planes, servicios, preguntas, cifras, la cinta, por qué nosotros, cómo
-// trabajamos), los leads, el catálogo del cotizador, los contratos para firma electrónica y los usuarios; el cotizador y R4
-// se abren aparte.
-// Se entra con el usuario del equipo (Supabase Auth del proyecto de R4, el mismo del cotizador y R4) y cada quien ve lo de
-// su rol en public.perfiles: 'admin' todo, 'ventas' los leads, el cotizador y R4, 'lectura' solo R4. Quien manda es la
-// base (supabase/admin.sql): aquí el rol solo muestra u oculta.
+// del botón de menú). Cada sección de components/admin/secciones.js es una ruta, /admin/<sección>: el resumen, el tablero
+// de tareas estilo Trello, los datos de la web, los leads, el catálogo del cotizador, los contratos para firma electrónica
+// y los usuarios / tipos de acceso; el cotizador y R4 se abren aparte.
+// Cada usuario entra con Supabase Auth y su tipo en public.perfiles → web_bonding.roles define exactamente qué secciones ve
+// y qué datos autoriza la base de datos.
 import { useCallback, useEffect, useState } from 'react';
 import { Helmet } from 'react-helmet-async';
 import { Link, Navigate, useLocation, useParams } from 'react-router-dom';
@@ -18,21 +16,30 @@ import Inicio from '../components/admin/Inicio';
 import Coleccion from '../components/admin/Coleccion';
 import Equipo from '../components/admin/Equipo';
 import Contratos from '../components/admin/Contratos';
+import Tareas from '../components/admin/Tareas';
 import PanelLeads from '../components/leads/PanelLeads';
 import { GRUPOS, ROLES, SECCIONES, seccionDe } from '../components/admin/secciones';
 import { DEMO, leadsNuevos, resumenContenido } from '../components/admin/datos';
-import { rolDe } from '../lib/equipo';
+import { resumenTareas } from '../lib/tareas';
+import { accesoDe } from '../lib/equipo';
 import '../assets/Leads.css';
 import '../assets/Admin.css';
 
 // en el modo demo, los enlaces del panel se quedan en el demo
 const aqui = (ruta) => (DEMO && ruta.startsWith('/admin') ? `${ruta}${ruta.includes('?') ? '&' : '?'}demo` : ruta);
 const rutaDe = (s) => (s.vista === 'enlace' ? s.ruta : s.id === 'inicio' ? '/admin' : `/admin/${s.id}`);
+const ACCESO_DEMO = {
+  rol: 'admin',
+  rol_nombre: 'Administrador',
+  rol_color: '#2E37FF',
+  nombre: 'Williams Briceño',
+  secciones: SECCIONES.map((s) => s.id),
+};
 
 export default function Admin() {
-  const [sesion, setSesion] = useState(DEMO ? { user: { id: 'demo', email: 'demo@ejemplo.com' } } : undefined); // undefined: aún no se sabe
+  const [sesion, setSesion] = useState(DEMO ? { user: { id: 'demo', email: 'demo@ejemplo.com' } } : undefined);
   const [sinConexion, setSinConexion] = useState(false);
-  const [rol, setRol] = useState(DEMO ? 'admin' : null);
+  const [acceso, setAcceso] = useState(DEMO ? ACCESO_DEMO : null);
   const usuario = sesion?.user?.id;
 
   useEffect(() => {
@@ -48,14 +55,18 @@ export default function Admin() {
     return () => { clearTimeout(espera); sub.subscription.unsubscribe(); };
   }, []);
 
-  // el rol, una vez por usuario (no en cada renovación de la sesión)
-  useEffect(() => {
-    if (DEMO) return undefined;
-    let vivo = true;
-    setRol(null);
-    if (usuario) rolDe({ user: { id: usuario } }).then((r) => vivo && setRol(r)).catch(() => vivo && setRol('lectura'));
-    return () => { vivo = false; };
+  const cargarAcceso = useCallback(() => {
+    if (DEMO || !usuario) return;
+    accesoDe({ user: { id: usuario } })
+      .then((a) => setAcceso(a))
+      .catch(() => setAcceso({ rol: 'lectura', rol_nombre: 'Solo lectura', rol_color: '#6B7280', nombre: null, secciones: ['inicio', 'tareas', 'r4'] }));
   }, [usuario]);
+
+  useEffect(() => {
+    if (DEMO) return;
+    setAcceso(null);
+    if (usuario) cargarAcceso();
+  }, [usuario, cargarAcceso]);
 
   return (
     <div className="ld ad">
@@ -63,30 +74,41 @@ export default function Admin() {
         <title>Panel · Web Bonding</title>
         <meta name="robots" content="noindex, nofollow" />
       </Helmet>
-      {sesion === undefined || (sesion && !rol) ? <p className="ld-cargando">Cargando…</p>
+      {sesion === undefined || (sesion && !acceso) ? <p className="ld-cargando">Cargando…</p>
         : !sesion ? (
           <AccesoEquipo titulo="Panel del equipo"
             texto="Entra con tu usuario del equipo de Web Bonding, el mismo del cotizador y R4."
             aviso={sinConexion ? 'No se pudo conectar con la base de datos. Revisa la conexión y vuelve a intentar.' : ''} />
-        ) : <Panel sesion={sesion} rol={rol} />}
+        ) : <Panel sesion={sesion} acceso={acceso} recargarAcceso={cargarAcceso} />}
     </div>
   );
 }
 
-function Panel({ sesion, rol }) {
+function Panel({ sesion, acceso, recargarAcceso }) {
   const { seccion: id = 'inicio' } = useParams();
   const { pathname } = useLocation();
   const seccion = seccionDe(id);
-  const venta = rol === 'admin' || rol === 'ventas';
+  const rol = acceso.rol;
+  const esAdmin = rol === 'admin';
+  const puedeVer = useCallback(
+    (secId) => esAdmin || secId === 'inicio' || (acceso.secciones ?? []).includes(secId),
+    [esAdmin, acceso.secciones],
+  );
+  const venta = puedeVer('leads');
+  const veWeb = SECCIONES.some((s) => s.grupo === 'web' && puedeVer(s.id));
+  const veTareas = puedeVer('tareas');
+
   const [resumen, setResumen] = useState(null); // { seccion: { total, visibles } }
   const [nuevos, setNuevos] = useState(null); // leads sin contactar
+  const [tareasRes, setTareasRes] = useState(null); // { pendientes, mias, urgentes, vencidas, proximas }
   const [menu, setMenu] = useState(false); // el menú en el teléfono
 
   // los números del menú: se piden al entrar y después de cada cambio
   const refrescar = useCallback(() => {
-    if (rol === 'admin') resumenContenido().then(setResumen).catch(() => setResumen((r) => r ?? {}));
+    if (veWeb) resumenContenido().then(setResumen).catch(() => setResumen((r) => r ?? {}));
     if (venta) leadsNuevos().then(setNuevos).catch(() => {});
-  }, [rol, venta]);
+    if (veTareas) resumenTareas().then(setTareasRes).catch(() => {});
+  }, [veWeb, venta, veTareas]);
   useEffect(() => { refrescar(); }, [refrescar]);
 
   useEffect(() => { setMenu(false); window.scrollTo(0, 0); }, [pathname]);
@@ -102,9 +124,10 @@ function Panel({ sesion, rol }) {
   if (!seccion) return <Navigate to={aqui('/admin')} replace />;
   if (seccion.vista === 'enlace') return <Navigate to={seccion.ruta} replace />;
 
-  const mias = SECCIONES.filter((s) => s.roles.includes(rol));
-  const puede = seccion.roles.includes(rol);
+  const mias = SECCIONES.filter((s) => puedeVer(s.id));
+  const puede = puedeVer(seccion.id);
   const salir = () => (DEMO ? null : supabaseR4.auth.signOut());
+  const nombreMostrar = acceso.nombre || sesion.user?.email;
 
   return (
     <div className={`pn-shell${menu ? ' is-menu' : ''}`}>
@@ -117,7 +140,11 @@ function Panel({ sesion, rol }) {
         </div>
 
         <nav className="pn-nav">
-          {mias.filter((s) => !s.grupo).map((s) => <ItemMenu key={s.id} s={s} activo={s.id === seccion.id} />)}
+          {mias.filter((s) => !s.grupo).map((s) => (
+            <ItemMenu key={s.id} s={s} activo={s.id === seccion.id}
+              numero={s.id === 'tareas' ? tareasRes?.pendientes : null}
+              urgente={s.id === 'tareas' && (tareasRes?.vencidas ?? 0) > 0} />
+          ))}
           {GRUPOS.map((g) => {
             const items = mias.filter((s) => s.grupo === g.id);
             if (!items.length) return null;
@@ -139,8 +166,10 @@ function Panel({ sesion, rol }) {
             <span>Abrir webbonding.net</span> <FiArrowUpRight aria-hidden="true" className="pn-nav__ext" />
           </a>
           <div className="pn-yo">
-            <span className="pn-yo__ini" aria-hidden="true">{(sesion.user?.email ?? '?').charAt(0).toUpperCase()}</span>
-            <span className="pn-yo__txt"><b>{sesion.user?.email}</b><i>{ROLES[rol]?.t ?? rol}</i></span>
+            <span className="pn-yo__ini" aria-hidden="true" style={acceso.rol_color ? { background: acceso.rol_color, color: '#fff' } : undefined}>
+              {(nombreMostrar ?? '?').charAt(0).toUpperCase()}
+            </span>
+            <span className="pn-yo__txt"><b>{nombreMostrar}</b><i>{acceso.rol_nombre ?? ROLES[rol]?.t ?? rol}</i></span>
           </div>
           <div className="pn-yo__acc">
             {!DEMO && <CambiarClave />}
@@ -158,24 +187,25 @@ function Panel({ sesion, rol }) {
             <FiMenu aria-hidden="true" />
           </button>
           <span className="pn-tope__titulo">{seccion.id === 'inicio' ? 'Panel' : seccion.nombre}</span>
-          {nuevos > 0 && seccion.id !== 'leads' && (
+          {nuevos > 0 && seccion.id !== 'leads' && venta && (
             <Link to={aqui('/admin/leads?estado=nuevo')} className="pn-tope__nuevos">{nuevos} {nuevos === 1 ? 'lead nuevo' : 'leads nuevos'}</Link>
           )}
         </header>
 
-        <main className="pn-main" key={seccion.id}>
+        <main className={`pn-main${seccion.vista === 'tareas' ? ' pn-main--ancho' : ''}`} key={seccion.id}>
           {!puede ? (
             <div className="pn-sinpermiso">
               <p className="ld-error" role="alert">
-                <FiAlertTriangle aria-hidden="true" /> {seccion.nombre} solo lo maneja un administrador. Pídele el rol a Williams.
+                <FiAlertTriangle aria-hidden="true" /> Tu tipo de usuario ({acceso.rol_nombre}) no tiene acceso a {seccion.nombre}. Pídele permiso a Williams.
               </p>
               <p><Link className="ld-btn" to={aqui('/admin')}><FiArrowLeft aria-hidden="true" /> Volver al resumen</Link></p>
             </div>
-          ) : seccion.vista === 'inicio' ? <Inicio rol={rol} resumen={resumen} aqui={aqui} />
-            : seccion.vista === 'leads' ? <PanelLeads rol={rol} alCambiar={refrescar} />
-              : seccion.vista === 'equipo' ? <Equipo yo={sesion.user?.id} />
-                : seccion.vista === 'contratos' ? <Contratos />
-                : <Coleccion seccion={seccion} alCambiar={refrescar} />}
+          ) : seccion.vista === 'inicio' ? <Inicio acceso={acceso} resumen={resumen} tareasResumen={tareasRes} aqui={aqui} />
+            : seccion.vista === 'tareas' ? <Tareas yo={sesion.user?.id} alCambiar={refrescar} />
+              : seccion.vista === 'leads' ? <PanelLeads rol={rol} alCambiar={refrescar} />
+                : seccion.vista === 'equipo' ? <Equipo yo={sesion.user?.id} alCambiarRoles={recargarAcceso} />
+                  : seccion.vista === 'contratos' ? <Contratos />
+                    : <Coleccion seccion={seccion} alCambiar={refrescar} />}
         </main>
       </div>
     </div>
@@ -196,7 +226,7 @@ function ItemMenu({ s, activo, numero = null, urgente = false }) {
     <Link to={aqui(rutaDe(s))} className={`pn-nav__item${activo ? ' is-activo' : ''}`} aria-current={activo ? 'page' : undefined}>
       <Icono aria-hidden="true" /> <span>{s.nombre}</span>
       {numero !== null && numero !== undefined && (urgente || numero > 0) && (
-        <b className={`pn-nav__num${urgente ? ' is-urgente' : ''}`} title={urgente ? 'Sin contactar' : undefined}>{numero.toLocaleString('es-VE')}</b>
+        <b className={`pn-nav__num${urgente ? ' is-urgente' : ''}`} title={urgente ? 'Requiere atención' : undefined}>{numero.toLocaleString('es-VE')}</b>
       )}
     </Link>
   );

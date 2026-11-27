@@ -7,10 +7,39 @@ import { supabaseR4 } from '../components/r4/r4Api';
 
 export const ROLES_VENTAS = ['admin', 'ventas'];
 
+const SECS_BASE = {
+  admin: ['inicio', 'tareas', 'portafolio', 'apps', 'proyectos', 'planes', 'servicios', 'preguntas', 'cifras', 'palabras', 'pilares', 'pasos', 'leads', 'catalogo', 'contratos', 'cotizador', 'equipo', 'r4'],
+  ventas: ['inicio', 'tareas', 'leads', 'cotizador', 'r4'],
+  lectura: ['inicio', 'tareas', 'r4'],
+};
+
 export async function rolDe(sesion) {
   if (!sesion) return null;
   const { data } = await supabaseR4.from('perfiles').select('rol').eq('id', sesion.user.id).maybeSingle();
   return data?.rol ?? 'lectura';
+}
+
+// Trae el rol, nombre visible, color y lista exacta de secciones permitidas desde web_bonding.roles (public.mi_acceso)
+export async function accesoDe(sesion) {
+  if (!sesion) return null;
+  const { data, error } = await supabaseR4.rpc('mi_acceso');
+  if (!error && data?.rol) {
+    return {
+      rol: data.rol,
+      rol_nombre: data.rol_nombre ?? data.rol,
+      rol_color: data.rol_color ?? '#2E37FF',
+      nombre: data.nombre ?? null,
+      secciones: Array.isArray(data.secciones) ? data.secciones : (SECS_BASE[data.rol] ?? ['inicio', 'tareas']),
+    };
+  }
+  const rol = await rolDe(sesion).catch(() => 'lectura');
+  return {
+    rol,
+    rol_nombre: rol === 'admin' ? 'Administrador' : rol === 'ventas' ? 'Ventas' : 'Solo lectura',
+    rol_color: rol === 'admin' ? '#2E37FF' : rol === 'ventas' ? '#15803D' : '#6B7280',
+    nombre: null,
+    secciones: SECS_BASE[rol] ?? ['inicio', 'tareas'],
+  };
 }
 
 // los mensajes de Supabase, en palabras del equipo
