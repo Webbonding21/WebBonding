@@ -650,10 +650,22 @@ comment on table web_bonding.tareas is 'Tarjetas de tareas del tablero estilo Tr
 create index if not exists tareas_col_orden on web_bonding.tareas (columna_id, orden, created_at);
 create index if not exists tareas_asignado on web_bonding.tareas (asignado_a);
 
+create table if not exists web_bonding.tareas_vistas (
+  id         uuid primary key default gen_random_uuid(),
+  nombre     text not null check (length(btrim(nombre)) between 1 and 50),
+  tipo       text not null default 'board' check (tipo in ('board', 'table', 'list', 'calendar')),
+  config     jsonb not null default '{}'::jsonb check (jsonb_typeof(config) = 'object' and octet_length(config::text) <= 4000),
+  orden      integer not null default 0,
+  creado_por uuid references auth.users (id) on delete set null,
+  created_at timestamptz not null default now()
+);
+comment on table web_bonding.tareas_vistas is 'Vistas guardadas estilo Notion para /admin/tareas.';
+
 alter table web_bonding.tareas_columnas enable row level security;
 alter table web_bonding.tareas enable row level security;
-revoke all on web_bonding.tareas_columnas, web_bonding.tareas from public, anon, authenticated;
-grant all on web_bonding.tareas_columnas, web_bonding.tareas to service_role;
+alter table web_bonding.tareas_vistas enable row level security;
+revoke all on web_bonding.tareas_columnas, web_bonding.tareas, web_bonding.tareas_vistas from public, anon, authenticated;
+grant all on web_bonding.tareas_columnas, web_bonding.tareas, web_bonding.tareas_vistas to service_role;
 
 -- Columnas iniciales estilo Trello (solo si la tabla está vacía)
 do $$
@@ -703,8 +715,65 @@ begin
         'updated_at', t.updated_at
       ) order by t.orden, t.created_at)
       from web_bonding.tareas t
+    ), '[]'::jsonb),
+    'vistas', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'id', v.id, 'nombre', v.nombre, 'tipo', v.tipo, 'config', v.config, 'orden', v.orden
+      ) order by v.orden, v.created_at)
+      from web_bonding.tareas_vistas v
     ), '[]'::jsonb)
   );
+end $$;
+
+create or replace function public.guardar_vista_tarea(
+  p_id     uuid default null,
+  p_nombre text default '',
+  p_tipo   text default 'board',
+  p_config jsonb default '{}'::jsonb
+) returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_id   uuid;
+  v_nom  text := btrim(coalesce(p_nombre, ''));
+  v_tipo text := case when p_tipo in ('board', 'table', 'list', 'calendar') then p_tipo else 'board' end;
+  v_cfg  jsonb := case when p_config is not null and jsonb_typeof(p_config) = 'object' then p_config else '{}'::jsonb end;
+begin
+  if not (public.es_admin() or public.puede_seccion('tareas')) then
+    raise exception 'No autorizado' using errcode = '42501';
+  end if;
+  if length(v_nom) not between 1 and 50 then
+    raise exception 'El nombre de la vista va de 1 a 50 letras.' using errcode = '22023';
+  end if;
+  if p_id is null then
+    insert into web_bonding.tareas_vistas (nombre, tipo, config, orden, creado_por)
+    values (v_nom, v_tipo, v_cfg, coalesce((select max(orden) from web_bonding.tareas_vistas), 0) + 1, (select auth.uid()))
+    returning id into v_id;
+  else
+    update web_bonding.tareas_vistas
+       set nombre = v_nom, tipo = v_tipo, config = v_cfg
+     where id = p_id
+    returning id into v_id;
+    if v_id is null then
+      raise exception 'Esa vista ya no existe.' using errcode = 'P0002';
+    end if;
+  end if;
+  return v_id;
+end $$;
+
+create or replace function public.borrar_vista_tarea(p_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if not (public.es_admin() or public.puede_seccion('tareas')) then
+    raise exception 'No autorizado' using errcode = '42501';
+  end if;
+  delete from web_bonding.tareas_vistas where id = p_id;
 end $$;
 
 create or replace function public.guardar_columna_tarea(
@@ -972,5 +1041,9 @@ revoke all on function public.borrar_tarea(uuid) from public, anon;
 grant execute on function public.borrar_tarea(uuid) to authenticated;
 revoke all on function public.resumen_tareas() from public, anon;
 grant execute on function public.resumen_tareas() to authenticated;
+revoke all on function public.guardar_vista_tarea(uuid, text, text, jsonb) from public, anon;
+grant execute on function public.guardar_vista_tarea(uuid, text, text, jsonb) to authenticated;
+revoke all on function public.borrar_vista_tarea(uuid) from public, anon;
+grant execute on function public.borrar_vista_tarea(uuid) to authenticated;
 
 notify pgrst, 'reload schema';

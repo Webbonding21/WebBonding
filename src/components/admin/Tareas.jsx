@@ -1,31 +1,68 @@
 /* eslint-disable react/prop-types */
-// /admin/tareas: tablero estilo Trello para gestionar las tareas pendientes del equipo de Web Bonding y ver a quién le
-// pertenece cada una. Columnas editables, arrastrar y soltar (más flechas rápidas para móvil), filtro por responsable,
-// prioridades, proyectos, fechas límite y checklist interactivo en el panel lateral.
+// /admin/tareas: base de tareas estilo Notion + Trello para el equipo de Web Bonding.
+// Permite alternar entre vistas (Tablero, Tabla editable en línea, Lista agrupada y Calendario mensual), agrupar por
+// Estado, Proyecto, Responsable, Prioridad o Etiqueta (Tag), filtrar combinando propiedades, ordenar y guardar pestañas
+// personalizadas en Supabase (web_bonding.tareas_vistas).
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  FiAlertTriangle, FiArrowLeft, FiArrowRight, FiCalendar, FiCheck, FiCheckSquare, FiEdit2, FiFolder,
-  FiPlus, FiRefreshCw, FiSearch, FiTrash2, FiUser, FiX,
+  FiAlertTriangle, FiArrowLeft, FiArrowRight, FiBookmark, FiCalendar, FiCheck, FiCheckSquare, FiChevronDown,
+  FiChevronLeft, FiChevronRight, FiColumns, FiEdit2, FiEyeOff, FiFolder, FiGrid, FiLayers, FiList, FiPlus,
+  FiRefreshCw, FiSearch, FiTag, FiTrash2, FiUser, FiX,
 } from 'react-icons/fi';
 import {
-  borrarColumnaTarea, borrarTarea, cargarTableroTareas, guardarColumnaTarea, guardarTarea, miembrosEquipo, moverTarea,
+  borrarColumnaTarea, borrarTarea, borrarVistaTarea, cargarTableroTareas, guardarColumnaTarea, guardarTarea,
+  guardarVistaTarea, miembrosEquipo, moverTarea,
 } from '../../lib/tareas';
 import { mensajeDeError } from './datos';
 import '../../assets/Tareas.css';
 
 const PRIORIDADES = [
-  { k: 'urgente', t: 'Urgente', tono: 'rojo' },
-  { k: 'alta', t: 'Alta', tono: 'coral' },
-  { k: 'media', t: 'Media', tono: 'azul' },
-  { k: 'baja', t: 'Baja', tono: 'gris' },
+  { k: 'urgente', t: 'Urgente', tono: 'rojo', color: '#DC2626', peso: 0 },
+  { k: 'alta', t: 'Alta', tono: 'coral', color: '#EA580C', peso: 1 },
+  { k: 'media', t: 'Media', tono: 'azul', color: '#2E37FF', peso: 2 },
+  { k: 'baja', t: 'Baja', tono: 'gris', color: '#6B7280', peso: 3 },
 ];
 const MAPA_PRIO = Object.fromEntries(PRIORIDADES.map((p) => [p.k, p]));
 
+const VISTAS_BASE = [
+  { id: '__board', nombre: 'Tablero', tipo: 'board', icono: FiColumns, agrupar: 'estado' },
+  { id: '__table', nombre: 'Tabla', tipo: 'table', icono: FiGrid, agrupar: 'ninguno' },
+  { id: '__list', nombre: 'Lista', tipo: 'list', icono: FiList, agrupar: 'estado' },
+  { id: '__calendar', nombre: 'Calendario', tipo: 'calendar', icono: FiCalendar, agrupar: 'ninguno' },
+];
+const ICONO_TIPO = { board: FiColumns, table: FiGrid, list: FiList, calendar: FiCalendar };
+
+const AGRUPAR_OPCIONES = [
+  { k: 'estado', t: 'Estado' },
+  { k: 'proyecto', t: 'Proyecto' },
+  { k: 'responsable', t: 'Responsable' },
+  { k: 'prioridad', t: 'Prioridad' },
+  { k: 'etiqueta', t: 'Etiqueta (Tag)' },
+  { k: 'ninguno', t: 'Sin agrupar' },
+];
+
+const ORDEN_OPCIONES = [
+  { k: 'manual', t: 'Orden manual' },
+  { k: 'prioridad', t: 'Prioridad' },
+  { k: 'fecha', t: 'Fecha límite' },
+  { k: 'proyecto', t: 'Proyecto (A–Z)' },
+  { k: 'titulo', t: 'Título (A–Z)' },
+  { k: 'recientes', t: 'Más recientes' },
+];
+
 const COLORES_COL = ['#6B7280', '#2E37FF', '#D97706', '#15803D', '#E11D48', '#7C3AED', '#0891B2'];
+const COLORES_PALETA = ['#2E37FF', '#7C3AED', '#0891B2', '#15803D', '#D97706', '#E11D48', '#4F46E5', '#0D9488'];
 const PROYECTOS_SUGERIDOS = [
   'Web Bonding', 'Set Point', 'ViaGO', 'LABEL', 'La Raya Express', 'Carlos Sierra',
   'Medina', 'Farmacia Libertad', 'Cantera', 'Mi Ángel', 'Nobu Fit', 'Riko',
 ];
+const DIAS_SEMANA = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
+
+const colorPorTexto = (txt) => {
+  let h = 0;
+  for (let i = 0; i < String(txt || '').length; i += 1) h = (h * 31 + String(txt).charCodeAt(i)) % COLORES_PALETA.length;
+  return COLORES_PALETA[Math.abs(h) % COLORES_PALETA.length];
+};
 
 const iniciales = (nombre) => {
   const partes = String(nombre || '?').trim().split(/\s+/).filter(Boolean);
@@ -58,32 +95,55 @@ const fechaCorta = (ymd) => {
 export default function Tareas({ yo, alCambiar }) {
   const [columnas, setColumnas] = useState([]);
   const [tareas, setTareas] = useState([]);
+  const [vistasGuardadas, setVistasGuardadas] = useState([]);
   const [miembros, setMiembros] = useState([]);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState('');
   const [aviso, setAviso] = useState('');
 
-  // filtros
+  // estado de vista estilo Notion
+  const [vistaActivaId, setVistaActivaId] = useState('__board');
+  const [tipoVista, setTipoVista] = useState('board'); // board | table | list | calendar
+  const [agrupar, setAgrupar] = useState('estado'); // estado | proyecto | responsable | prioridad | etiqueta | ninguno
+  const [ordenar, setOrdenar] = useState('manual');
+  const [ocultarFinales, setOcultarFinales] = useState(false);
+
+  // filtros combinables
   const [buscar, setBuscar] = useState('');
   const [filtroDueno, setFiltroDueno] = useState('todos'); // todos | mias | sin_asignar | <uuid>
+  const [filtroProyecto, setFiltroProyecto] = useState('todos'); // todos | __sin | <nombre>
+  const [filtroEtiqueta, setFiltroEtiqueta] = useState('todas'); // todas | __sin | <tag>
   const [filtroPrio, setFiltroPrio] = useState('todas');
 
-  // creación rápida por columna
-  const [rapidaCol, setRapidaCol] = useState(null); // columna_id | null
+  // guardar vista personalizada
+  const [guardandoVistaForm, setGuardandoVistaForm] = useState(false);
+  const [nombreNuevaVista, setNombreNuevaVista] = useState('');
+
+  // grupos colapsados (en Tabla / Lista)
+  const [colapsados, setColapsados] = useState({});
+
+  // calendario (año, mes 0..11)
+  const [calMes, setCalMes] = useState(() => {
+    const d = new Date();
+    return { y: d.getFullYear(), m: d.getMonth() };
+  });
+
+  // creación rápida por grupo/columna
+  const [rapidaGrupo, setRapidaGrupo] = useState(null);
   const [rapidaTit, setRapidaTit] = useState('');
   const [rapidaAsig, setRapidaAsig] = useState('');
   const [rapidaProy, setRapidaProy] = useState('');
   const [guardandoRapida, setGuardandoRapida] = useState(false);
 
-  // nueva / editar columna
-  const [colEdit, setColEdit] = useState(null); // null | { id?, nombre, color, es_final }
+  // nueva / editar columna (solo en agrupar === 'estado')
+  const [colEdit, setColEdit] = useState(null);
 
   // panel lateral de tarjeta
-  const [editando, setEditando] = useState(null); // null | tarea object (id: null for new)
+  const [editando, setEditando] = useState(null);
 
   // drag & drop
-  const [arrastrando, setArrastrando] = useState(null); // tarea.id
-  const [sobreCol, setSobreCol] = useState(null); // columna.id
+  const [arrastrando, setArrastrando] = useState(null);
+  const [sobreGrupo, setSobreGrupo] = useState(null);
 
   const cargar = useCallback(async () => {
     setCargando(true);
@@ -91,6 +151,7 @@ export default function Tareas({ yo, alCambiar }) {
       const [tab, eq] = await Promise.all([cargarTableroTareas(), miembrosEquipo()]);
       setColumnas(tab.columnas ?? []);
       setTareas(tab.tareas ?? []);
+      setVistasGuardadas(tab.vistas ?? []);
       setMiembros(eq ?? []);
       setError('');
     } catch (e) {
@@ -102,13 +163,32 @@ export default function Tareas({ yo, alCambiar }) {
   useEffect(() => { cargar(); }, [cargar]);
 
   const mapaMiembros = useMemo(() => Object.fromEntries(miembros.map((m) => [m.id, m])), [miembros]);
+  const mapaCols = useMemo(() => Object.fromEntries(columnas.map((c) => [c.id, c])), [columnas]);
   const colsFinales = useMemo(() => new Set(columnas.filter((c) => c.es_final).map((c) => c.id)), [columnas]);
 
-  const proyectosExistentes = useMemo(() => {
-    const s = new Set(PROYECTOS_SUGERIDOS);
-    tareas.forEach((t) => { if (t.proyecto) s.add(t.proyecto); });
-    return [...s];
-  }, [tareas]);
+  // proyectos y tags reales encontrados en las tareas
+  const { proyectosReales, conteoProyectos, tagsReales, conteoTags, proyectosSugeridos } = useMemo(() => {
+    const pMap = new Map();
+    const tMap = new Map();
+    const sug = new Set(PROYECTOS_SUGERIDOS);
+    tareas.forEach((t) => {
+      const pend = !colsFinales.has(t.columna_id);
+      if (t.proyecto) {
+        sug.add(t.proyecto);
+        pMap.set(t.proyecto, (pMap.get(t.proyecto) ?? 0) + (pend ? 1 : 0));
+      }
+      (t.etiquetas ?? []).forEach((et) => {
+        tMap.set(et, (tMap.get(et) ?? 0) + (pend ? 1 : 0));
+      });
+    });
+    return {
+      proyectosReales: [...pMap.keys()].sort((a, b) => a.localeCompare(b, 'es')),
+      conteoProyectos: Object.fromEntries(pMap),
+      tagsReales: [...tMap.keys()].sort((a, b) => a.localeCompare(b, 'es')),
+      conteoTags: Object.fromEntries(tMap),
+      proyectosSugeridos: [...sug].sort((a, b) => a.localeCompare(b, 'es')),
+    };
+  }, [tareas, colsFinales]);
 
   const conteos = useMemo(() => {
     const pendientes = tareas.filter((t) => !colsFinales.has(t.columna_id));
@@ -124,12 +204,91 @@ export default function Tareas({ yo, alCambiar }) {
     };
   }, [tareas, colsFinales, yo]);
 
+  const hayFiltrosActivos = filtroDueno !== 'todos' || filtroProyecto !== 'todos' || filtroEtiqueta !== 'todas'
+    || filtroPrio !== 'todas' || ocultarFinales || Boolean(buscar.trim());
+
+  const limpiarFiltros = () => {
+    setBuscar('');
+    setFiltroDueno('todos');
+    setFiltroProyecto('todos');
+    setFiltroEtiqueta('todas');
+    setFiltroPrio('todas');
+    setOcultarFinales(false);
+  };
+
+  // cambiar pestaña de vista (base o guardada)
+  const activarVistaBase = (v) => {
+    setVistaActivaId(v.id);
+    setTipoVista(v.tipo);
+    setAgrupar(v.tipo === 'board' ? (agrupar === 'ninguno' ? 'estado' : agrupar) : v.agrupar);
+    setRapidaGrupo(null);
+  };
+
+  const activarVistaGuardada = (v) => {
+    const cfg = v.config ?? {};
+    setVistaActivaId(v.id);
+    setTipoVista(v.tipo || 'board');
+    setAgrupar(cfg.agrupar ?? (v.tipo === 'board' ? 'estado' : 'ninguno'));
+    setOrdenar(cfg.ordenar ?? 'manual');
+    setOcultarFinales(Boolean(cfg.ocultarFinales));
+    setFiltroDueno(cfg.dueno ?? 'todos');
+    setFiltroProyecto(cfg.proyecto ?? 'todos');
+    setFiltroEtiqueta(cfg.etiqueta ?? 'todas');
+    setFiltroPrio(cfg.prioridad ?? 'todas');
+    setRapidaGrupo(null);
+  };
+
+  const guardarVistaActual = async (e) => {
+    e.preventDefault();
+    const nom = nombreNuevaVista.trim();
+    if (!nom) return;
+    setError('');
+    try {
+      const cfg = {
+        agrupar,
+        ordenar,
+        ocultarFinales,
+        dueno: filtroDueno,
+        proyecto: filtroProyecto,
+        etiqueta: filtroEtiqueta,
+        prioridad: filtroPrio,
+      };
+      const id = await guardarVistaTarea({ id: null, nombre: nom, tipo: tipoVista, config: cfg });
+      setNombreNuevaVista('');
+      setGuardandoVistaForm(false);
+      setAviso(`Vista «${nom}» guardada en tus pestañas.`);
+      await cargar();
+      setVistaActivaId(id);
+    } catch (err) {
+      setError(mensajeDeError(err));
+    }
+  };
+
+  const eliminarVista = async (v, e) => {
+    e.stopPropagation();
+    if (!window.confirm(`¿Quitar la vista guardada «${v.nombre}»? (Las tareas no se borran.)`)) return;
+    try {
+      await borrarVistaTarea(v.id);
+      if (vistaActivaId === v.id) activarVistaBase(VISTAS_BASE[0]);
+      setAviso(`Vista «${v.nombre}» eliminada.`);
+      await cargar();
+    } catch (err) {
+      setError(mensajeDeError(err));
+    }
+  };
+
+  // filtrar y ordenar tareas
   const tareasFiltradas = useMemo(() => {
     const q = buscar.trim().toLowerCase();
-    return tareas.filter((t) => {
+    const res = tareas.filter((t) => {
+      if (ocultarFinales && colsFinales.has(t.columna_id)) return false;
       if (filtroDueno === 'mias' && t.asignado_a !== yo) return false;
       if (filtroDueno === 'sin_asignar' && t.asignado_a) return false;
       if (filtroDueno !== 'todos' && filtroDueno !== 'mias' && filtroDueno !== 'sin_asignar' && t.asignado_a !== filtroDueno) return false;
+      if (filtroProyecto === '__sin' && t.proyecto) return false;
+      if (filtroProyecto !== 'todos' && filtroProyecto !== '__sin' && (t.proyecto ?? '') !== filtroProyecto) return false;
+      if (filtroEtiqueta === '__sin' && (t.etiquetas ?? []).length > 0) return false;
+      if (filtroEtiqueta !== 'todas' && filtroEtiqueta !== '__sin' && !(t.etiquetas ?? []).includes(filtroEtiqueta)) return false;
       if (filtroPrio !== 'todas' && t.prioridad !== filtroPrio) return false;
       if (q) {
         const dueno = mapaMiembros[t.asignado_a];
@@ -138,42 +297,129 @@ export default function Tareas({ yo, alCambiar }) {
       }
       return true;
     });
-  }, [tareas, filtroDueno, filtroPrio, buscar, yo, mapaMiembros]);
 
-  const tareasPorCol = useMemo(() => {
-    const m = Object.fromEntries(columnas.map((c) => [c.id, []]));
-    tareasFiltradas.forEach((t) => {
-      if (m[t.columna_id]) m[t.columna_id].push(t);
+    return res.slice().sort((a, b) => {
+      if (ordenar === 'prioridad') {
+        const d = (MAPA_PRIO[a.prioridad]?.peso ?? 2) - (MAPA_PRIO[b.prioridad]?.peso ?? 2);
+        if (d !== 0) return d;
+      } else if (ordenar === 'fecha') {
+        const fa = a.fecha_limite || '9999-12-31';
+        const fb = b.fecha_limite || '9999-12-31';
+        if (fa !== fb) return fa.localeCompare(fb);
+      } else if (ordenar === 'proyecto') {
+        const pa = (a.proyecto || 'zzz').toLowerCase();
+        const pb = (b.proyecto || 'zzz').toLowerCase();
+        if (pa !== pb) return pa.localeCompare(pb, 'es');
+      } else if (ordenar === 'titulo') {
+        return a.titulo.localeCompare(b.titulo, 'es');
+      } else if (ordenar === 'recientes') {
+        return String(b.created_at ?? '').localeCompare(String(a.created_at ?? ''));
+      }
+      return (a.orden ?? 0) - (b.orden ?? 0);
     });
-    Object.values(m).forEach((l) => l.sort((a, b) => (a.orden ?? 0) - (b.orden ?? 0)));
-    return m;
-  }, [columnas, tareasFiltradas]);
+  }, [tareas, ocultarFinales, colsFinales, filtroDueno, filtroProyecto, filtroEtiqueta, filtroPrio, buscar, yo, mapaMiembros, ordenar]);
 
-  const notificarCambio = useCallback(() => {
-    if (alCambiar) alCambiar();
-  }, [alCambiar]);
+  // construir grupos dinámicos según `agrupar` (sirve para Tablero, Tabla y Lista)
+  const agruparEfectivo = tipoVista === 'board' && agrupar === 'ninguno' ? 'estado' : agrupar;
 
-  // ── Mover tarjeta (drag & drop o flechas) ─────────────────────────────────────────────────────────────────
-  const ejecutarMovimiento = async (tareaId, destinoColId, nuevaPos = null) => {
-    const actual = tareas.find((t) => t.id === tareaId);
-    if (!actual) return;
-    const enDestino = tareas.filter((t) => t.columna_id === destinoColId && t.id !== tareaId).sort((a, b) => (a.orden ?? 0) - (b.orden ?? 0));
-    const pos = nuevaPos === null ? enDestino.length : Math.max(0, Math.min(nuevaPos, enDestino.length));
-    if (actual.columna_id === destinoColId && actual.orden === pos + 1) return;
+  const grupos = useMemo(() => {
+    if (agruparEfectivo === 'ninguno') {
+      return [{ id: '__all', nombre: 'Todas las tareas', color: '#2E37FF', items: tareasFiltradas, meta: null }];
+    }
+    if (agruparEfectivo === 'estado') {
+      return columnas.map((c) => ({
+        id: c.id,
+        nombre: c.nombre,
+        color: c.color,
+        esFinal: c.es_final,
+        columna: c,
+        items: tareasFiltradas.filter((t) => t.columna_id === c.id),
+      }));
+    }
+    if (agruparEfectivo === 'proyecto') {
+      const lista = proyectosReales.map((p) => ({
+        id: `proy:${p}`,
+        valor: p,
+        nombre: p,
+        color: colorPorTexto(p),
+        items: tareasFiltradas.filter((t) => t.proyecto === p),
+      }));
+      const sin = tareasFiltradas.filter((t) => !t.proyecto);
+      if (sin.length || !lista.length) {
+        lista.push({ id: 'proy:__sin', valor: null, nombre: 'Sin proyecto', color: '#6B7280', items: sin });
+      }
+      return lista;
+    }
+    if (agruparEfectivo === 'responsable') {
+      const lista = miembros.map((m) => ({
+        id: `resp:${m.id}`,
+        valor: m.id,
+        nombre: m.nombre,
+        sub: m.rol_nombre,
+        color: m.rol_color || '#2E37FF',
+        avatar: iniciales(m.nombre),
+        items: tareasFiltradas.filter((t) => t.asignado_a === m.id),
+      }));
+      lista.push({
+        id: 'resp:__sin',
+        valor: null,
+        nombre: 'Sin asignar',
+        color: '#6B7280',
+        items: tareasFiltradas.filter((t) => !t.asignado_a),
+      });
+      return lista;
+    }
+    if (agruparEfectivo === 'prioridad') {
+      return PRIORIDADES.map((p) => ({
+        id: `prio:${p.k}`,
+        valor: p.k,
+        nombre: p.t,
+        color: p.color,
+        items: tareasFiltradas.filter((t) => t.prioridad === p.k),
+      }));
+    }
+    if (agruparEfectivo === 'etiqueta') {
+      const lista = tagsReales.map((tag) => ({
+        id: `tag:${tag}`,
+        valor: tag,
+        nombre: `#${tag}`,
+        color: colorPorTexto(tag),
+        items: tareasFiltradas.filter((t) => (t.etiquetas ?? []).includes(tag)),
+      }));
+      const sin = tareasFiltradas.filter((t) => !(t.etiquetas ?? []).length);
+      if (sin.length || !lista.length) {
+        lista.push({ id: 'tag:__sin', valor: null, nombre: 'Sin etiqueta', color: '#6B7280', items: sin });
+      }
+      return lista;
+    }
+    return [];
+  }, [agruparEfectivo, columnas, tareasFiltradas, proyectosReales, miembros, tagsReales]);
 
+  const notificarCambio = useCallback(() => { if (alCambiar) alCambiar(); }, [alCambiar]);
+
+  // actualización rápida en línea de cualquier campo (para Tabla, Drag & Drop en cualquier agrupación, etc.)
+  const actualizarCampo = async (tarea, cambios) => {
     const previo = tareas;
-    const reordenadas = [...enDestino];
-    reordenadas.splice(pos, 0, { ...actual, columna_id: destinoColId });
-    const mapaOrden = Object.fromEntries(reordenadas.map((x, idx) => [x.id, idx + 1]));
-
-    setTareas((lista) => lista.map((t) => {
-      if (t.id === tareaId) return { ...t, columna_id: destinoColId, orden: mapaOrden[t.id] };
-      if (t.columna_id === destinoColId) return { ...t, orden: mapaOrden[t.id] ?? t.orden };
-      return t;
-    }));
+    const mezclada = { ...tarea, ...cambios };
+    setTareas((l) => l.map((x) => (x.id === tarea.id ? mezclada : x)));
     setError('');
     try {
-      await moverTarea(tareaId, destinoColId, pos);
+      if (Object.keys(cambios).length === 1 && cambios.columna_id) {
+        const destCount = tareas.filter((x) => x.columna_id === cambios.columna_id && x.id !== tarea.id).length;
+        await moverTarea(tarea.id, cambios.columna_id, destCount);
+      } else {
+        await guardarTarea(tarea.id, {
+          columna_id: mezclada.columna_id,
+          titulo: mezclada.titulo,
+          descripcion: mezclada.descripcion ?? '',
+          asignado_a: mezclada.asignado_a || null,
+          proyecto: mezclada.proyecto || null,
+          prioridad: mezclada.prioridad,
+          fecha_limite: mezclada.fecha_limite || null,
+          checklist: mezclada.checklist ?? [],
+          etiquetas: mezclada.etiquetas ?? [],
+        });
+      }
       notificarCambio();
     } catch (e) {
       setTareas(previo);
@@ -181,36 +427,98 @@ export default function Tareas({ yo, alCambiar }) {
     }
   };
 
+  // mover tarjeta al soltarla en un grupo (adapta el cambio según `agruparEfectivo`!)
+  const moverAGrupo = async (tareaId, grupo) => {
+    const actual = tareas.find((t) => t.id === tareaId);
+    if (!actual || !grupo) return;
+    if (agruparEfectivo === 'estado') {
+      if (actual.columna_id === grupo.id) return;
+      await actualizarCampo(actual, { columna_id: grupo.id });
+    } else if (agruparEfectivo === 'proyecto') {
+      if ((actual.proyecto ?? null) === grupo.valor) return;
+      await actualizarCampo(actual, { proyecto: grupo.valor });
+    } else if (agruparEfectivo === 'responsable') {
+      if ((actual.asignado_a ?? null) === grupo.valor) return;
+      await actualizarCampo(actual, { asignado_a: grupo.valor });
+    } else if (agruparEfectivo === 'prioridad') {
+      if (actual.prioridad === grupo.valor) return;
+      await actualizarCampo(actual, { prioridad: grupo.valor });
+    } else if (agruparEfectivo === 'etiqueta') {
+      const prevTags = actual.etiquetas ?? [];
+      if (grupo.valor === null) {
+        if (!prevTags.length) return;
+        await actualizarCampo(actual, { etiquetas: [] });
+      } else if (!prevTags.includes(grupo.valor)) {
+        await actualizarCampo(actual, { etiquetas: [...prevTags, grupo.valor] });
+      }
+    }
+  };
+
   const moverPaso = (tarea, paso) => {
-    const idx = columnas.findIndex((c) => c.id === tarea.columna_id);
-    const destino = columnas[idx + paso];
-    if (destino) ejecutarMovimiento(tarea.id, destino.id);
+    const idx = grupos.findIndex((g) => g.items.some((x) => x.id === tarea.id));
+    const dest = grupos[idx + paso];
+    if (dest) moverAGrupo(tarea.id, dest);
   };
 
-  // ── Creación rápida dentro de columna ─────────────────────────────────────────────────────────────────────
-  const abrirRapida = (colId) => {
-    setRapidaCol(colId);
+  // abrir panel lateral para editar o crear tarea con prellenados inteligentes
+  const abrirDrawer = (tarea = null, pre = {}) => {
+    if (tarea) {
+      setEditando({
+        ...tarea,
+        descripcion: tarea.descripcion ?? '',
+        asignado_a: tarea.asignado_a ?? '',
+        proyecto: tarea.proyecto ?? '',
+        fecha_limite: tarea.fecha_limite ? String(tarea.fecha_limite).slice(0, 10) : '',
+        checklist: Array.isArray(tarea.checklist) ? tarea.checklist : [],
+        etiquetas: Array.isArray(tarea.etiquetas) ? tarea.etiquetas : [],
+      });
+      return;
+    }
+    setEditando({
+      id: null,
+      columna_id: pre.columna_id ?? columnas[0]?.id ?? '',
+      titulo: '',
+      descripcion: '',
+      asignado_a: pre.asignado_a !== undefined ? pre.asignado_a : (miembros.some((m) => m.id === filtroDueno) ? filtroDueno : (yo ?? '')),
+      proyecto: pre.proyecto !== undefined ? pre.proyecto : (filtroProyecto !== 'todos' && filtroProyecto !== '__sin' ? filtroProyecto : ''),
+      prioridad: pre.prioridad ?? (filtroPrio !== 'todas' ? filtroPrio : 'media'),
+      fecha_limite: pre.fecha_limite ?? '',
+      checklist: [],
+      etiquetas: pre.etiquetas ?? (filtroEtiqueta !== 'todas' && filtroEtiqueta !== '__sin' ? [filtroEtiqueta] : []),
+    });
+  };
+
+  // creación rápida dentro de cualquier grupo
+  const abrirRapida = (grupo) => {
+    setRapidaGrupo(grupo.id);
     setRapidaTit('');
-    setRapidaAsig(filtroDueno === 'mias' ? (yo ?? '') : (miembros.some((m) => m.id === filtroDueno) ? filtroDueno : (yo ?? '')));
-    setRapidaProy('');
+    if (agruparEfectivo === 'responsable') setRapidaAsig(grupo.valor ?? '');
+    else setRapidaAsig(filtroDueno === 'mias' ? (yo ?? '') : (miembros.some((m) => m.id === filtroDueno) ? filtroDueno : (yo ?? '')));
+    if (agruparEfectivo === 'proyecto') setRapidaProy(grupo.valor ?? '');
+    else setRapidaProy(filtroProyecto !== 'todos' && filtroProyecto !== '__sin' ? filtroProyecto : '');
   };
 
-  const crearRapida = async (e) => {
+  const crearRapida = async (e, grupo) => {
     e.preventDefault();
     const tit = rapidaTit.trim();
-    if (!tit || !rapidaCol) return;
+    if (!tit) return;
     setGuardandoRapida(true);
     setError('');
     try {
+      const colDestino = agruparEfectivo === 'estado' ? grupo.id : (columnas[0]?.id ?? null);
+      const prio = agruparEfectivo === 'prioridad' ? grupo.valor : (filtroPrio !== 'todas' ? filtroPrio : 'media');
+      const tags = agruparEfectivo === 'etiqueta' && grupo.valor
+        ? [grupo.valor]
+        : (filtroEtiqueta !== 'todas' && filtroEtiqueta !== '__sin' ? [filtroEtiqueta] : []);
       await guardarTarea(null, {
-        columna_id: rapidaCol,
+        columna_id: colDestino,
         titulo: tit,
         asignado_a: rapidaAsig || null,
         proyecto: rapidaProy.trim() || null,
-        prioridad: 'media',
+        prioridad: prio,
+        etiquetas: tags,
       });
       setRapidaTit('');
-      setRapidaProy('');
       await cargar();
       notificarCambio();
     } catch (err) {
@@ -219,7 +527,7 @@ export default function Tareas({ yo, alCambiar }) {
     setGuardandoRapida(false);
   };
 
-  // ── Guardar / borrar columna ──────────────────────────────────────────────────────────────────────────────
+  // guardar / borrar columna
   const guardarCol = async (e) => {
     e.preventDefault();
     if (!colEdit?.nombre?.trim()) return;
@@ -232,7 +540,7 @@ export default function Tareas({ yo, alCambiar }) {
         es_final: Boolean(colEdit.es_final),
       });
       setColEdit(null);
-      setAviso(colEdit.id ? 'Columna actualizada.' : 'Columna agregada al tablero.');
+      setAviso(colEdit.id ? 'Columna actualizada.' : 'Columna agregada.');
       await cargar();
       notificarCambio();
     } catch (err) {
@@ -245,7 +553,7 @@ export default function Tareas({ yo, alCambiar }) {
     const otra = columnas.find((c) => c.id !== col.id);
     if (!otra) { setError('El tablero necesita al menos una columna.'); return; }
     const msg = enCol.length
-      ? `La columna «${col.nombre}» tiene ${enCol.length} tarea(s). Si la eliminas, se moverán a «${otra.nombre}». ¿Continuar?`
+      ? `La columna «${col.nombre}» tiene ${enCol.length} tarea(s). Si la eliminas, pasarán a «${otra.nombre}». ¿Continuar?`
       : `¿Eliminar la columna «${col.nombre}»?`;
     if (!window.confirm(msg)) return;
     setError('');
@@ -260,37 +568,23 @@ export default function Tareas({ yo, alCambiar }) {
     }
   };
 
-  // ── Abrir nueva tarea en el drawer ────────────────────────────────────────────────────────────────────────
-  const nuevaTareaDrawer = () => {
-    setEditando({
-      id: null,
-      columna_id: columnas[0]?.id ?? '',
-      titulo: '',
-      descripcion: '',
-      asignado_a: yo ?? '',
-      proyecto: '',
-      prioridad: 'media',
-      fecha_limite: '',
-      checklist: [],
-      etiquetas: [],
-    });
-  };
+  const toggleColapsar = (gid) => setColapsados((c) => ({ ...c, [gid]: !c[gid] }));
 
   return (
     <div className="tb">
       <div className="pn-cab">
         <div>
           <h1>Tareas</h1>
-          <p>Tablero estilo Trello del equipo: arrastra las tarjetas entre columnas y revisa al instante a quién le pertenece cada pendiente.</p>
+          <p>Espacio de trabajo estilo Notion: cambia entre Tablero, Tabla, Lista o Calendario, agrupa por proyecto, responsable o tag y guarda tus vistas favoritas.</p>
         </div>
         <div className="pn-cab__acc tb-acc">
-          <button type="button" className="pn-ico" onClick={cargar} aria-label="Actualizar tablero" title="Actualizar" disabled={cargando}>
+          <button type="button" className="pn-ico" onClick={cargar} aria-label="Actualizar" title="Actualizar" disabled={cargando}>
             <FiRefreshCw aria-hidden="true" className={cargando ? 'ld-girando' : ''} />
           </button>
           <button type="button" className="ld-btn" onClick={() => setColEdit({ id: null, nombre: '', color: '#2E37FF', es_final: false })}>
-            <FiPlus aria-hidden="true" /> Columna
+            <FiPlus aria-hidden="true" /> Estado
           </button>
-          <button type="button" className="ld-btn ld-btn--primario" onClick={nuevaTareaDrawer} disabled={!columnas.length}>
+          <button type="button" className="ld-btn ld-btn--primario" onClick={() => abrirDrawer(null)} disabled={!columnas.length}>
             <FiPlus aria-hidden="true" /> Nueva tarea
           </button>
         </div>
@@ -299,35 +593,127 @@ export default function Tareas({ yo, alCambiar }) {
       {error && <p className="ld-error" role="alert"><FiAlertTriangle aria-hidden="true" /> {error}</p>}
       {aviso && <p className="pn-aviso" role="status"><FiCheck aria-hidden="true" /> {aviso}</p>}
 
-      {/* Filtros: vistas rápidas + avatares por persona + prioridad + búsqueda */}
-      <div className="tb-filtros">
-        <div className="pn-vistas" role="tablist" aria-label="Filtrar tareas">
-          <button type="button" role="tab" aria-selected={filtroDueno === 'todos'} onClick={() => setFiltroDueno('todos')}>
-            Todas <b>{conteos.pendientes}</b>
-          </button>
-          <button type="button" role="tab" aria-selected={filtroDueno === 'mias'} onClick={() => setFiltroDueno('mias')}>
-            Mías <b>{conteos.mias}</b>
-          </button>
-          <button type="button" role="tab" aria-selected={filtroDueno === 'sin_asignar'} onClick={() => setFiltroDueno('sin_asignar')}>
-            Sin asignar <b>{conteos.sinAsignar}</b>
-          </button>
-        </div>
+      {/* ── 1. Pestañas de vistas estilo Notion (Base + Vistas guardadas + Guardar vista) ── */}
+      <div className="nt-tabs" role="tablist" aria-label="Vistas de tareas">
+        {VISTAS_BASE.map((v) => {
+          const Ico = v.icono;
+          const activa = vistaActivaId === v.id;
+          return (
+            <button key={v.id} type="button" role="tab" aria-selected={activa}
+              className={`nt-tab${activa ? ' is-activa' : ''}`} onClick={() => activarVistaBase(v)}>
+              <Ico aria-hidden="true" /> <span>{v.nombre}</span>
+            </button>
+          );
+        })}
 
-        <label className="ld-buscar tb-buscar">
-          <FiSearch aria-hidden="true" />
-          <input className="ld-campo" type="search" placeholder="Buscar tarea, proyecto o persona…" value={buscar} onChange={(e) => setBuscar(e.target.value)} />
-        </label>
+        {vistasGuardadas.length > 0 && <span className="nt-tabs__sep" aria-hidden="true" />}
 
-        <select className="ld-campo pn-filtro" value={filtroPrio} onChange={(e) => setFiltroPrio(e.target.value)} aria-label="Prioridad">
-          <option value="todas">Todas las prioridades</option>
-          {PRIORIDADES.map((p) => <option key={p.k} value={p.k}>{p.t}</option>)}
-        </select>
+        {vistasGuardadas.map((v) => {
+          const Ico = ICONO_TIPO[v.tipo] ?? FiBookmark;
+          const activa = vistaActivaId === v.id;
+          return (
+            <div key={v.id} className={`nt-tab nt-tab--custom${activa ? ' is-activa' : ''}`}>
+              <button type="button" role="tab" aria-selected={activa} className="nt-tab__btn" onClick={() => activarVistaGuardada(v)}>
+                <Ico aria-hidden="true" /> <span>{v.nombre}</span>
+              </button>
+              <button type="button" className="nt-tab__x" title={`Quitar vista ${v.nombre}`} aria-label={`Quitar vista ${v.nombre}`}
+                onClick={(e) => eliminarVista(v, e)}>
+                <FiX aria-hidden="true" />
+              </button>
+            </div>
+          );
+        })}
+
+        {guardandoVistaForm ? (
+          <form className="nt-tab-form" onSubmit={guardarVistaActual}>
+            <input className="ld-campo" autoFocus required maxLength={50} placeholder="Nombre de la vista…"
+              value={nombreNuevaVista} onChange={(e) => setNombreNuevaVista(e.target.value)} />
+            <button type="submit" className="ld-btn ld-btn--primario">Guardar</button>
+            <button type="button" className="pn-ico pn-ico--chico" aria-label="Cancelar" onClick={() => setGuardandoVistaForm(false)}>
+              <FiX aria-hidden="true" />
+            </button>
+          </form>
+        ) : (
+          <button type="button" className="nt-tab nt-tab--mas" onClick={() => { setGuardandoVistaForm(true); setNombreNuevaVista(''); }}
+            title="Guarda el tipo de vista, agrupación y filtros actuales como una nueva pestaña">
+            <FiPlus aria-hidden="true" /> <span>Guardar vista</span>
+          </button>
+        )}
       </div>
 
-      {/* Chips de personas del equipo para filtrar por dueño con 1 clic */}
-      {miembros.length > 0 && (
+      {/* ── 2. Barra Notion: Agrupar por · Ordenar · Filtros por Proyecto / Tag / Prioridad · Ocultar terminadas ── */}
+      <div className="nt-bar">
+        {tipoVista !== 'calendar' && (
+          <label className="nt-ctrl" title="Separar tareas por propiedad">
+            <FiLayers aria-hidden="true" />
+            <span>Agrupar:</span>
+            <select value={agruparEfectivo} onChange={(e) => setAgrupar(e.target.value)} aria-label="Agrupar por">
+              {AGRUPAR_OPCIONES.filter((o) => tipoVista !== 'board' || o.k !== 'ninguno').map((o) => (
+                <option key={o.k} value={o.k}>{o.t}</option>
+              ))}
+            </select>
+          </label>
+        )}
+
+        <label className="nt-ctrl" title="Orden de las tareas">
+          <span>Orden:</span>
+          <select value={ordenar} onChange={(e) => setOrdenar(e.target.value)} aria-label="Ordenar por">
+            {ORDEN_OPCIONES.map((o) => <option key={o.k} value={o.k}>{o.t}</option>)}
+          </select>
+        </label>
+
+        <label className={`nt-ctrl${filtroProyecto !== 'todos' ? ' is-on' : ''}`}>
+          <FiFolder aria-hidden="true" />
+          <select value={filtroProyecto} onChange={(e) => setFiltroProyecto(e.target.value)} aria-label="Filtrar por proyecto">
+            <option value="todos">Todos los proyectos</option>
+            {proyectosReales.map((p) => <option key={p} value={p}>{p}</option>)}
+            <option value="__sin">Sin proyecto</option>
+          </select>
+        </label>
+
+        <label className={`nt-ctrl${filtroEtiqueta !== 'todas' ? ' is-on' : ''}`}>
+          <FiTag aria-hidden="true" />
+          <select value={filtroEtiqueta} onChange={(e) => setFiltroEtiqueta(e.target.value)} aria-label="Filtrar por etiqueta">
+            <option value="todas">Todas las etiquetas</option>
+            {tagsReales.map((tag) => <option key={tag} value={tag}>#{tag}</option>)}
+            <option value="__sin">Sin etiqueta</option>
+          </select>
+        </label>
+
+        <label className={`nt-ctrl${filtroPrio !== 'todas' ? ' is-on' : ''}`}>
+          <select value={filtroPrio} onChange={(e) => setFiltroPrio(e.target.value)} aria-label="Filtrar por prioridad">
+            <option value="todas">Prioridad: todas</option>
+            {PRIORIDADES.map((p) => <option key={p.k} value={p.k}>{p.t}</option>)}
+          </select>
+        </label>
+
+        <button type="button" className={`nt-ctrl nt-ctrl--btn${ocultarFinales ? ' is-on' : ''}`}
+          onClick={() => setOcultarFinales((x) => !x)}>
+          <FiEyeOff aria-hidden="true" /> <span>{ocultarFinales ? 'Terminadas ocultas' : 'Ocultar terminadas'}</span>
+        </button>
+
+        <label className="ld-buscar nt-buscar">
+          <FiSearch aria-hidden="true" />
+          <input className="ld-campo" type="search" placeholder="Buscar…" value={buscar} onChange={(e) => setBuscar(e.target.value)} />
+        </label>
+
+        {hayFiltrosActivos && (
+          <button type="button" className="nt-limpiar" onClick={limpiarFiltros}>
+            <FiX aria-hidden="true" /> Limpiar
+          </button>
+        )}
+      </div>
+
+      {/* ── 3. Chips rápidos de Personas, Proyectos y Etiquetas (1 clic) ── */}
+      <div className="nt-chips-bar">
         <div className="tb-miembros" aria-label="Filtrar por responsable">
-          <span className="tb-miembros__etiq"><FiUser aria-hidden="true" /> Por responsable:</span>
+          <span className="tb-miembros__etiq"><FiUser aria-hidden="true" /> Equipo:</span>
+          <button type="button" className={`tb-persona${filtroDueno === 'todos' ? ' is-activa' : ''}`} onClick={() => setFiltroDueno('todos')}>
+            <span>Todas</span><b>{conteos.pendientes}</b>
+          </button>
+          <button type="button" className={`tb-persona${filtroDueno === 'mias' ? ' is-activa' : ''}`} onClick={() => setFiltroDueno(filtroDueno === 'mias' ? 'todos' : 'mias')}>
+            <span>Mías</span><b>{conteos.mias}</b>
+          </button>
           {miembros.map((m) => {
             const activo = filtroDueno === m.id;
             const n = conteos.porMiembro[m.id] ?? 0;
@@ -341,15 +727,55 @@ export default function Tareas({ yo, alCambiar }) {
               </button>
             );
           })}
+          {conteos.sinAsignar > 0 && (
+            <button type="button" className={`tb-persona${filtroDueno === 'sin_asignar' ? ' is-activa' : ''}`}
+              onClick={() => setFiltroDueno(filtroDueno === 'sin_asignar' ? 'todos' : 'sin_asignar')}>
+              <span>Sin asignar</span><b>{conteos.sinAsignar}</b>
+            </button>
+          )}
         </div>
-      )}
 
-      {/* Formulario inline para crear / editar columna */}
+        {(proyectosReales.length > 0 || tagsReales.length > 0) && (
+          <div className="tb-miembros" aria-label="Filtrar por proyecto o etiqueta">
+            {proyectosReales.length > 0 && (
+              <>
+                <span className="tb-miembros__etiq"><FiFolder aria-hidden="true" /> Proyectos:</span>
+                {proyectosReales.map((p) => {
+                  const act = filtroProyecto === p;
+                  return (
+                    <button key={p} type="button" className={`nt-pill${act ? ' is-on' : ''}`}
+                      onClick={() => setFiltroProyecto(act ? 'todos' : p)}>
+                      <i style={{ background: colorPorTexto(p) }} aria-hidden="true" /> {p}
+                      {conteoProyectos[p] > 0 && <b>{conteoProyectos[p]}</b>}
+                    </button>
+                  );
+                })}
+              </>
+            )}
+            {tagsReales.length > 0 && (
+              <>
+                <span className="tb-miembros__etiq" style={{ marginLeft: proyectosReales.length ? 6 : 0 }}><FiTag aria-hidden="true" /> Tags:</span>
+                {tagsReales.map((tag) => {
+                  const act = filtroEtiqueta === tag;
+                  return (
+                    <button key={tag} type="button" className={`nt-pill nt-pill--tag${act ? ' is-on' : ''}`}
+                      onClick={() => setFiltroEtiqueta(act ? 'todas' : tag)}>
+                      #{tag}{conteoTags[tag] > 0 && <b>{conteoTags[tag]}</b>}
+                    </button>
+                  );
+                })}
+              </>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Formulario para crear / editar columna de Estado */}
       {colEdit && (
         <form className="tb-col-form" onSubmit={guardarCol}>
           <div className="tb-col-form__fila">
             <label className="tb-campo">
-              <span>{colEdit.id ? 'Nombre de la columna' : 'Nueva columna'}</span>
+              <span>{colEdit.id ? 'Nombre del estado' : 'Nuevo estado (columna)'}</span>
               <input className="ld-campo" required maxLength={60} autoFocus placeholder="Ej. Bloqueado, Esperando cliente…"
                 value={colEdit.nombre} onChange={(e) => setColEdit((x) => ({ ...x, nombre: e.target.value }))} />
             </label>
@@ -371,171 +797,81 @@ export default function Tareas({ yo, alCambiar }) {
           <div className="tb-col-form__acc">
             {colEdit.id && (
               <button type="button" className="ld-btn tb-btn-peligro" onClick={() => eliminarCol(colEdit)}>
-                <FiTrash2 aria-hidden="true" /> Eliminar columna
+                <FiTrash2 aria-hidden="true" /> Eliminar estado
               </button>
             )}
             <span className="tb-espacio" />
             <button type="button" className="ld-btn" onClick={() => setColEdit(null)}>Cancelar</button>
-            <button type="submit" className="ld-btn ld-btn--primario">Guardar columna</button>
+            <button type="submit" className="ld-btn ld-btn--primario">Guardar</button>
           </div>
         </form>
       )}
 
-      {/* El tablero Trello */}
+      {/* ── 4. Contenido según la vista seleccionada ── */}
       {cargando && !columnas.length ? (
-        <p className="pn-nota">Cargando tablero…</p>
+        <p className="pn-nota">Cargando tareas…</p>
+      ) : tipoVista === 'board' ? (
+        <VistaTablero
+          grupos={grupos}
+          agrupar={agruparEfectivo}
+          mapaCols={mapaCols}
+          mapaMiembros={mapaMiembros}
+          miembros={miembros}
+          arrastrando={arrastrando}
+          sobreGrupo={sobreGrupo}
+          setArrastrando={setArrastrando}
+          setSobreGrupo={setSobreGrupo}
+          moverAGrupo={moverAGrupo}
+          moverPaso={moverPaso}
+          abrirDrawer={abrirDrawer}
+          setColEdit={setColEdit}
+          rapidaGrupo={rapidaGrupo}
+          rapidaTit={rapidaTit}
+          rapidaAsig={rapidaAsig}
+          rapidaProy={rapidaProy}
+          setRapidaTit={setRapidaTit}
+          setRapidaAsig={setRapidaAsig}
+          setRapidaProy={setRapidaProy}
+          setRapidaGrupo={setRapidaGrupo}
+          abrirRapida={abrirRapida}
+          crearRapida={crearRapida}
+          guardandoRapida={guardandoRapida}
+        />
+      ) : tipoVista === 'table' ? (
+        <VistaTabla
+          grupos={grupos}
+          agrupar={agruparEfectivo}
+          columnas={columnas}
+          miembros={miembros}
+          mapaCols={mapaCols}
+          colapsados={colapsados}
+          toggleColapsar={toggleColapsar}
+          actualizarCampo={actualizarCampo}
+          abrirDrawer={abrirDrawer}
+        />
+      ) : tipoVista === 'list' ? (
+        <VistaLista
+          grupos={grupos}
+          agrupar={agruparEfectivo}
+          mapaCols={mapaCols}
+          mapaMiembros={mapaMiembros}
+          colapsados={colapsados}
+          toggleColapsar={toggleColapsar}
+          abrirDrawer={abrirDrawer}
+        />
       ) : (
-        <div className="tb-tablero">
-          {columnas.map((col, colIdx) => {
-            const lista = tareasPorCol[col.id] ?? [];
-            const cayendo = sobreCol === col.id;
-            return (
-              <section
-                key={col.id}
-                className={`tb-col${cayendo ? ' is-sobre' : ''}${col.es_final ? ' is-final' : ''}`}
-                style={{ '--col-color': col.color }}
-                onDragOver={(e) => { e.preventDefault(); if (sobreCol !== col.id) setSobreCol(col.id); }}
-                onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setSobreCol(null); }}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  const id = e.dataTransfer.getData('text/plain') || arrastrando;
-                  setSobreCol(null);
-                  setArrastrando(null);
-                  if (id) ejecutarMovimiento(id, col.id);
-                }}
-              >
-                <header className="tb-col__cab">
-                  <span className="tb-col__dot" aria-hidden="true" />
-                  <h2>{col.nombre}</h2>
-                  <b className="tb-col__n">{lista.length}</b>
-                  <button type="button" className="pn-ico pn-ico--chico tb-col__ed" title="Editar columna"
-                    aria-label={`Editar columna ${col.nombre}`}
-                    onClick={() => setColEdit({ id: col.id, nombre: col.nombre, color: col.color, es_final: col.es_final })}>
-                    <FiEdit2 aria-hidden="true" />
-                  </button>
-                </header>
-
-                <div className="tb-col__lista">
-                  {lista.map((t) => {
-                    const dueno = mapaMiembros[t.asignado_a];
-                    const prio = MAPA_PRIO[t.prioridad] ?? MAPA_PRIO.media;
-                    const dias = col.es_final ? null : diasHasta(t.fecha_limite);
-                    const totalCheck = Array.isArray(t.checklist) ? t.checklist.length : 0;
-                    const hechasCheck = totalCheck ? t.checklist.filter((x) => x.hecha).length : 0;
-                    return (
-                      <article
-                        key={t.id}
-                        className={`tb-card${arrastrando === t.id ? ' is-arrastrando' : ''}`}
-                        draggable
-                        onDragStart={(e) => {
-                          e.dataTransfer.effectAllowed = 'move';
-                          e.dataTransfer.setData('text/plain', t.id);
-                          setArrastrando(t.id);
-                        }}
-                        onDragEnd={() => { setArrastrando(null); setSobreCol(null); }}
-                        onClick={() => setEditando({
-                          ...t,
-                          descripcion: t.descripcion ?? '',
-                          asignado_a: t.asignado_a ?? '',
-                          proyecto: t.proyecto ?? '',
-                          fecha_limite: t.fecha_limite ? String(t.fecha_limite).slice(0, 10) : '',
-                          checklist: Array.isArray(t.checklist) ? t.checklist : [],
-                          etiquetas: Array.isArray(t.etiquetas) ? t.etiquetas : [],
-                        })}
-                      >
-                        <div className="tb-card__tags">
-                          <span className={`tb-prio is-${prio.tono}`}>{prio.t}</span>
-                          {t.proyecto && <span className="tb-proy"><FiFolder aria-hidden="true" /> {t.proyecto}</span>}
-                          {(t.etiquetas ?? []).slice(0, 2).map((et) => <span key={et} className="tb-etq">{et}</span>)}
-                        </div>
-
-                        <h3 className="tb-card__tit">{t.titulo}</h3>
-
-                        {(t.fecha_limite || totalCheck > 0) && (
-                          <div className="tb-card__meta">
-                            {t.fecha_limite && (
-                              <span className={`tb-fecha${dias !== null && dias < 0 ? ' is-vencida' : dias !== null && dias <= 1 ? ' is-pronto' : ''}`}>
-                                <FiCalendar aria-hidden="true" /> {fechaCorta(t.fecha_limite)}
-                                {dias !== null && dias < 0 ? ` (${Math.abs(dias)}d atraso)` : dias === 0 ? ' · Hoy' : ''}
-                              </span>
-                            )}
-                            {totalCheck > 0 && (
-                              <span className={`tb-chk${hechasCheck === totalCheck ? ' is-ok' : ''}`}>
-                                <FiCheckSquare aria-hidden="true" /> {hechasCheck}/{totalCheck}
-                              </span>
-                            )}
-                          </div>
-                        )}
-
-                        <div className="tb-card__pie">
-                          {dueno ? (
-                            <span className="tb-dueno" title={`Asignada a ${dueno.nombre} (${dueno.correo})`}>
-                              <span className="tb-av tb-av--sm" style={{ background: dueno.rol_color || '#2E37FF' }}>{iniciales(dueno.nombre)}</span>
-                              <b>{dueno.nombre}</b>
-                            </span>
-                          ) : (
-                            <span className="tb-dueno is-vacio">Sin asignar</span>
-                          )}
-                          <div className="tb-mover" onClick={(e) => e.stopPropagation()}>
-                            {colIdx > 0 && (
-                              <button type="button" className="tb-mover__btn" title={`Mover a ${columnas[colIdx - 1].nombre}`}
-                                aria-label={`Mover a ${columnas[colIdx - 1].nombre}`} onClick={() => moverPaso(t, -1)}>
-                                <FiArrowLeft aria-hidden="true" />
-                              </button>
-                            )}
-                            {colIdx < columnas.length - 1 && (
-                              <button type="button" className="tb-mover__btn" title={`Mover a ${columnas[colIdx + 1].nombre}`}
-                                aria-label={`Mover a ${columnas[colIdx + 1].nombre}`} onClick={() => moverPaso(t, 1)}>
-                                <FiArrowRight aria-hidden="true" />
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      </article>
-                    );
-                  })}
-
-                  {!lista.length && rapidaCol !== col.id && (
-                    <p className="tb-col__vacio">Sin tareas aquí. Arrastra una o agrega una nueva.</p>
-                  )}
-                </div>
-
-                {rapidaCol === col.id ? (
-                  <form className="tb-rapida" onSubmit={crearRapida}>
-                    <textarea className="ld-campo" rows={2} required autoFocus maxLength={180}
-                      placeholder="¿Qué hay que hacer?" value={rapidaTit}
-                      onChange={(e) => setRapidaTit(e.target.value)}
-                      onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); crearRapida(e); } }} />
-                    <div className="tb-rapida__campos">
-                      <select className="ld-campo" value={rapidaAsig} onChange={(e) => setRapidaAsig(e.target.value)} aria-label="Asignar a">
-                        <option value="">Sin asignar</option>
-                        {miembros.map((m) => <option key={m.id} value={m.id}>{m.nombre}</option>)}
-                      </select>
-                      <input className="ld-campo" list="tb-proyectos-list" maxLength={80} placeholder="Proyecto (opc.)"
-                        value={rapidaProy} onChange={(e) => setRapidaProy(e.target.value)} />
-                    </div>
-                    <div className="tb-rapida__acc">
-                      <button type="submit" className="ld-btn ld-btn--primario" disabled={guardandoRapida || !rapidaTit.trim()}>
-                        {guardandoRapida ? 'Agregando…' : 'Agregar'}
-                      </button>
-                      <button type="button" className="pn-ico pn-ico--chico" aria-label="Cancelar" onClick={() => setRapidaCol(null)}>
-                        <FiX aria-hidden="true" />
-                      </button>
-                    </div>
-                  </form>
-                ) : (
-                  <button type="button" className="tb-col__mas" onClick={() => abrirRapida(col.id)}>
-                    <FiPlus aria-hidden="true" /> Agregar tarea
-                  </button>
-                )}
-              </section>
-            );
-          })}
-        </div>
+        <VistaCalendario
+          tareas={tareasFiltradas}
+          mapaCols={mapaCols}
+          mapaMiembros={mapaMiembros}
+          calMes={calMes}
+          setCalMes={setCalMes}
+          abrirDrawer={abrirDrawer}
+        />
       )}
 
       <datalist id="tb-proyectos-list">
-        {proyectosExistentes.map((p) => <option key={p} value={p} />)}
+        {proyectosSugeridos.map((p) => <option key={p} value={p} />)}
       </datalist>
 
       {editando && (
@@ -543,7 +879,8 @@ export default function Tareas({ yo, alCambiar }) {
           inicial={editando}
           columnas={columnas}
           miembros={miembros}
-          proyectos={proyectosExistentes}
+          proyectos={proyectosSugeridos}
+          tagsExistentes={tagsReales}
           cerrar={() => setEditando(null)}
           alGuardar={async (id, datos) => {
             await guardarTarea(id, datos);
@@ -565,8 +902,475 @@ export default function Tareas({ yo, alCambiar }) {
   );
 }
 
-// ── Panel lateral para crear o editar una tarjeta de tarea ───────────────────────────────────────────────────
-function DrawerTarea({ inicial, columnas, miembros, proyectos, cerrar, alGuardar, alBorrar }) {
+// ── VISTA 1: TABLERO (agrupable por Estado, Proyecto, Responsable, Prioridad o Etiqueta) ─────────────────────
+function VistaTablero({
+  grupos, agrupar, mapaCols, mapaMiembros, miembros, arrastrando, sobreGrupo, setArrastrando, setSobreGrupo,
+  moverAGrupo, moverPaso, abrirDrawer, setColEdit, rapidaGrupo, rapidaTit, rapidaAsig, rapidaProy,
+  setRapidaTit, setRapidaAsig, setRapidaProy, setRapidaGrupo, abrirRapida, crearRapida, guardandoRapida,
+}) {
+  return (
+    <div className="tb-tablero">
+      {grupos.map((g, gIdx) => {
+        const cayendo = sobreGrupo === g.id;
+        return (
+          <section
+            key={g.id}
+            className={`tb-col${cayendo ? ' is-sobre' : ''}${g.esFinal ? ' is-final' : ''}`}
+            style={{ '--col-color': g.color }}
+            onDragOver={(e) => { e.preventDefault(); if (sobreGrupo !== g.id) setSobreGrupo(g.id); }}
+            onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setSobreGrupo(null); }}
+            onDrop={(e) => {
+              e.preventDefault();
+              const id = e.dataTransfer.getData('text/plain') || arrastrando;
+              setSobreGrupo(null);
+              setArrastrando(null);
+              if (id) moverAGrupo(id, g);
+            }}
+          >
+            <header className="tb-col__cab">
+              {g.avatar
+                ? <span className="tb-av tb-av--sm" style={{ background: g.color }}>{g.avatar}</span>
+                : <span className="tb-col__dot" aria-hidden="true" />}
+              <h2>{g.nombre}</h2>
+              <b className="tb-col__n">{g.items.length}</b>
+              {agrupar === 'estado' && g.columna && (
+                <button type="button" className="pn-ico pn-ico--chico tb-col__ed" title="Editar estado"
+                  aria-label={`Editar ${g.nombre}`}
+                  onClick={() => setColEdit({ id: g.columna.id, nombre: g.columna.nombre, color: g.columna.color, es_final: g.columna.es_final })}>
+                  <FiEdit2 aria-hidden="true" />
+                </button>
+              )}
+            </header>
+
+            <div className="tb-col__lista">
+              {g.items.map((t) => {
+                const dueno = mapaMiembros[t.asignado_a];
+                const colObj = mapaCols[t.columna_id];
+                const prio = MAPA_PRIO[t.prioridad] ?? MAPA_PRIO.media;
+                const dias = colObj?.es_final ? null : diasHasta(t.fecha_limite);
+                const totalCheck = Array.isArray(t.checklist) ? t.checklist.length : 0;
+                const hechasCheck = totalCheck ? t.checklist.filter((x) => x.hecha).length : 0;
+                return (
+                  <article
+                    key={t.id}
+                    className={`tb-card${arrastrando === t.id ? ' is-arrastrando' : ''}`}
+                    draggable
+                    onDragStart={(e) => {
+                      e.dataTransfer.effectAllowed = 'move';
+                      e.dataTransfer.setData('text/plain', t.id);
+                      setArrastrando(t.id);
+                    }}
+                    onDragEnd={() => { setArrastrando(null); setSobreGrupo(null); }}
+                    onClick={() => abrirDrawer(t)}
+                  >
+                    <div className="tb-card__tags">
+                      {agrupar !== 'estado' && colObj && (
+                        <span className="nt-est-pill" style={{ '--est-c': colObj.color }}>
+                          <i aria-hidden="true" /> {colObj.nombre}
+                        </span>
+                      )}
+                      {agrupar !== 'prioridad' && <span className={`tb-prio is-${prio.tono}`}>{prio.t}</span>}
+                      {agrupar !== 'proyecto' && t.proyecto && <span className="tb-proy"><FiFolder aria-hidden="true" /> {t.proyecto}</span>}
+                      {(t.etiquetas ?? []).slice(0, 3).map((et) => <span key={et} className="tb-etq">#{et}</span>)}
+                    </div>
+
+                    <h3 className="tb-card__tit">{t.titulo}</h3>
+
+                    {(t.fecha_limite || totalCheck > 0) && (
+                      <div className="tb-card__meta">
+                        {t.fecha_limite && (
+                          <span className={`tb-fecha${dias !== null && dias < 0 ? ' is-vencida' : dias !== null && dias <= 1 ? ' is-pronto' : ''}`}>
+                            <FiCalendar aria-hidden="true" /> {fechaCorta(t.fecha_limite)}
+                            {dias !== null && dias < 0 ? ` (${Math.abs(dias)}d atraso)` : dias === 0 ? ' · Hoy' : ''}
+                          </span>
+                        )}
+                        {totalCheck > 0 && (
+                          <span className={`tb-chk${hechasCheck === totalCheck ? ' is-ok' : ''}`}>
+                            <FiCheckSquare aria-hidden="true" /> {hechasCheck}/{totalCheck}
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="tb-card__pie">
+                      {dueno ? (
+                        <span className="tb-dueno" title={`Asignada a ${dueno.nombre} (${dueno.correo})`}>
+                          <span className="tb-av tb-av--sm" style={{ background: dueno.rol_color || '#2E37FF' }}>{iniciales(dueno.nombre)}</span>
+                          <b>{dueno.nombre}</b>
+                        </span>
+                      ) : (
+                        <span className="tb-dueno is-vacio">Sin asignar</span>
+                      )}
+                      <div className="tb-mover" onClick={(e) => e.stopPropagation()}>
+                        {gIdx > 0 && (
+                          <button type="button" className="tb-mover__btn" title={`Mover a ${grupos[gIdx - 1].nombre}`}
+                            aria-label={`Mover a ${grupos[gIdx - 1].nombre}`} onClick={() => moverPaso(t, -1)}>
+                            <FiArrowLeft aria-hidden="true" />
+                          </button>
+                        )}
+                        {gIdx < grupos.length - 1 && (
+                          <button type="button" className="tb-mover__btn" title={`Mover a ${grupos[gIdx + 1].nombre}`}
+                            aria-label={`Mover a ${grupos[gIdx + 1].nombre}`} onClick={() => moverPaso(t, 1)}>
+                            <FiArrowRight aria-hidden="true" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
+
+              {!g.items.length && rapidaGrupo !== g.id && (
+                <p className="tb-col__vacio">Arrastra aquí o agrega una tarea.</p>
+              )}
+            </div>
+
+            {rapidaGrupo === g.id ? (
+              <form className="tb-rapida" onSubmit={(e) => crearRapida(e, g)}>
+                <textarea className="ld-campo" rows={2} required autoFocus maxLength={180}
+                  placeholder="¿Qué hay que hacer?" value={rapidaTit}
+                  onChange={(e) => setRapidaTit(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); crearRapida(e, g); } }} />
+                <div className="tb-rapida__campos">
+                  <select className="ld-campo" value={rapidaAsig} onChange={(e) => setRapidaAsig(e.target.value)} aria-label="Asignar a">
+                    <option value="">Sin asignar</option>
+                    {miembros.map((m) => <option key={m.id} value={m.id}>{m.nombre}</option>)}
+                  </select>
+                  <input className="ld-campo" list="tb-proyectos-list" maxLength={80} placeholder="Proyecto (opc.)"
+                    value={rapidaProy} onChange={(e) => setRapidaProy(e.target.value)} />
+                </div>
+                <div className="tb-rapida__acc">
+                  <button type="submit" className="ld-btn ld-btn--primario" disabled={guardandoRapida || !rapidaTit.trim()}>
+                    {guardandoRapida ? 'Agregando…' : 'Agregar'}
+                  </button>
+                  <button type="button" className="pn-ico pn-ico--chico" aria-label="Cancelar" onClick={() => setRapidaGrupo(null)}>
+                    <FiX aria-hidden="true" />
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <button type="button" className="tb-col__mas" onClick={() => abrirRapida(g)}>
+                <FiPlus aria-hidden="true" /> Agregar tarea
+              </button>
+            )}
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+// ── VISTA 2: TABLA ESTILO NOTION (edición rápida en línea + grupos colapsables) ──────────────────────────────
+function VistaTabla({ grupos, agrupar, columnas, miembros, mapaCols, colapsados, toggleColapsar, actualizarCampo, abrirDrawer }) {
+  const preDeGrupo = (g) => {
+    if (agrupar === 'estado') return { columna_id: g.id };
+    if (agrupar === 'proyecto') return { proyecto: g.valor ?? '' };
+    if (agrupar === 'responsable') return { asignado_a: g.valor ?? '' };
+    if (agrupar === 'prioridad') return { prioridad: g.valor };
+    if (agrupar === 'etiqueta' && g.valor) return { etiquetas: [g.valor] };
+    return {};
+  };
+
+  return (
+    <div className="nt-grupos">
+      {grupos.map((g) => {
+        const cerrado = Boolean(colapsados[g.id]);
+        return (
+          <section key={g.id} className="nt-grupo">
+            {agrupar !== 'ninguno' && (
+              <header className="nt-grupo__cab">
+                <button type="button" className="nt-grupo__toggle" onClick={() => toggleColapsar(g.id)} aria-expanded={!cerrado}>
+                  {cerrado ? <FiChevronRight aria-hidden="true" /> : <FiChevronDown aria-hidden="true" />}
+                  {g.avatar
+                    ? <span className="tb-av tb-av--sm" style={{ background: g.color }}>{g.avatar}</span>
+                    : <span className="tb-col__dot" style={{ background: g.color }} aria-hidden="true" />}
+                  <b>{g.nombre}</b>
+                  <span className="nt-grupo__n">{g.items.length}</span>
+                </button>
+                <button type="button" className="nt-grupo__mas" onClick={() => abrirDrawer(null, preDeGrupo(g))}>
+                  <FiPlus aria-hidden="true" /> Nueva
+                </button>
+              </header>
+            )}
+            {!cerrado && (
+              <div className="nt-tabla-wrap">
+                <table className="nt-tabla">
+                  <thead>
+                    <tr>
+                      <th>Tarea</th>
+                      <th>Estado</th>
+                      <th>Responsable</th>
+                      <th>Proyecto</th>
+                      <th>Prioridad</th>
+                      <th>Etiquetas</th>
+                      <th>Fecha límite</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {g.items.length === 0 ? (
+                      <tr><td colSpan={7} className="nt-tabla__vacio">Sin tareas en este grupo.</td></tr>
+                    ) : g.items.map((t) => {
+                      const colObj = mapaCols[t.columna_id];
+                      const dias = colObj?.es_final ? null : diasHasta(t.fecha_limite);
+                      const totalCheck = Array.isArray(t.checklist) ? t.checklist.length : 0;
+                      const hechasCheck = totalCheck ? t.checklist.filter((x) => x.hecha).length : 0;
+                      return (
+                        <tr key={t.id}>
+                          <td className="nt-td-tit">
+                            <button type="button" className="nt-tit-btn" onClick={() => abrirDrawer(t)}>
+                              <b>{t.titulo}</b>
+                              {totalCheck > 0 && (
+                                <span className={`tb-chk${hechasCheck === totalCheck ? ' is-ok' : ''}`}>
+                                  <FiCheckSquare aria-hidden="true" /> {hechasCheck}/{totalCheck}
+                                </span>
+                              )}
+                            </button>
+                          </td>
+                          <td>
+                            <select className="nt-inline-sel" value={t.columna_id} aria-label="Estado"
+                              style={{ '--dot': colObj?.color ?? '#2E37FF' }}
+                              onChange={(e) => actualizarCampo(t, { columna_id: e.target.value })}>
+                              {columnas.map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}
+                            </select>
+                          </td>
+                          <td>
+                            <select className="nt-inline-sel" value={t.asignado_a ?? ''} aria-label="Responsable"
+                              onChange={(e) => actualizarCampo(t, { asignado_a: e.target.value || null })}>
+                              <option value="">Sin asignar</option>
+                              {miembros.map((m) => <option key={m.id} value={m.id}>{m.nombre}</option>)}
+                            </select>
+                          </td>
+                          <td>
+                            {t.proyecto
+                              ? <span className="tb-proy"><FiFolder aria-hidden="true" /> {t.proyecto}</span>
+                              : <span className="nt-vacio">—</span>}
+                          </td>
+                          <td>
+                            <select className={`nt-inline-sel is-prio-${MAPA_PRIO[t.prioridad]?.tono ?? 'azul'}`}
+                              value={t.prioridad} aria-label="Prioridad"
+                              onChange={(e) => actualizarCampo(t, { prioridad: e.target.value })}>
+                              {PRIORIDADES.map((p) => <option key={p.k} value={p.k}>{p.t}</option>)}
+                            </select>
+                          </td>
+                          <td>
+                            <div className="nt-td-tags">
+                              {(t.etiquetas ?? []).length
+                                ? t.etiquetas.map((et) => <span key={et} className="tb-etq">#{et}</span>)
+                                : <span className="nt-vacio">—</span>}
+                            </div>
+                          </td>
+                          <td>
+                            <input type="date" className={`nt-inline-date${dias !== null && dias < 0 ? ' is-vencida' : ''}`}
+                              value={t.fecha_limite ? String(t.fecha_limite).slice(0, 10) : ''}
+                              aria-label="Fecha límite"
+                              onChange={(e) => actualizarCampo(t, { fecha_limite: e.target.value || null })} />
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+// ── VISTA 3: LISTA COMPACTA ESTILO NOTION (agrupada y colapsable) ────────────────────────────────────────────
+function VistaLista({ grupos, agrupar, mapaCols, mapaMiembros, colapsados, toggleColapsar, abrirDrawer }) {
+  const preDeGrupo = (g) => {
+    if (agrupar === 'estado') return { columna_id: g.id };
+    if (agrupar === 'proyecto') return { proyecto: g.valor ?? '' };
+    if (agrupar === 'responsable') return { asignado_a: g.valor ?? '' };
+    if (agrupar === 'prioridad') return { prioridad: g.valor };
+    if (agrupar === 'etiqueta' && g.valor) return { etiquetas: [g.valor] };
+    return {};
+  };
+
+  return (
+    <div className="nt-grupos">
+      {grupos.map((g) => {
+        const cerrado = Boolean(colapsados[g.id]);
+        return (
+          <section key={g.id} className="nt-grupo">
+            {agrupar !== 'ninguno' && (
+              <header className="nt-grupo__cab">
+                <button type="button" className="nt-grupo__toggle" onClick={() => toggleColapsar(g.id)} aria-expanded={!cerrado}>
+                  {cerrado ? <FiChevronRight aria-hidden="true" /> : <FiChevronDown aria-hidden="true" />}
+                  {g.avatar
+                    ? <span className="tb-av tb-av--sm" style={{ background: g.color }}>{g.avatar}</span>
+                    : <span className="tb-col__dot" style={{ background: g.color }} aria-hidden="true" />}
+                  <b>{g.nombre}</b>
+                  <span className="nt-grupo__n">{g.items.length}</span>
+                </button>
+                <button type="button" className="nt-grupo__mas" onClick={() => abrirDrawer(null, preDeGrupo(g))}>
+                  <FiPlus aria-hidden="true" /> Nueva
+                </button>
+              </header>
+            )}
+            {!cerrado && (
+              <ul className="nt-lista">
+                {g.items.length === 0 ? (
+                  <li className="nt-lista__vacio">Sin tareas aquí.</li>
+                ) : g.items.map((t) => {
+                  const colObj = mapaCols[t.columna_id];
+                  const dueno = mapaMiembros[t.asignado_a];
+                  const prio = MAPA_PRIO[t.prioridad] ?? MAPA_PRIO.media;
+                  const dias = colObj?.es_final ? null : diasHasta(t.fecha_limite);
+                  const totalCheck = Array.isArray(t.checklist) ? t.checklist.length : 0;
+                  const hechasCheck = totalCheck ? t.checklist.filter((x) => x.hecha).length : 0;
+                  return (
+                    <li key={t.id}>
+                      <button type="button" className="nt-lista__row" onClick={() => abrirDrawer(t)}>
+                        <span className="nt-lista__tit">
+                          <span className="tb-col__dot" style={{ background: colObj?.color ?? '#2E37FF' }} aria-hidden="true" />
+                          <b>{t.titulo}</b>
+                        </span>
+                        <span className="nt-lista__props">
+                          {agrupar !== 'estado' && colObj && (
+                            <span className="nt-est-pill" style={{ '--est-c': colObj.color }}><i aria-hidden="true" /> {colObj.nombre}</span>
+                          )}
+                          {t.proyecto && <span className="tb-proy"><FiFolder aria-hidden="true" /> {t.proyecto}</span>}
+                          {(t.etiquetas ?? []).map((et) => <span key={et} className="tb-etq">#{et}</span>)}
+                          <span className={`tb-prio is-${prio.tono}`}>{prio.t}</span>
+                          {totalCheck > 0 && (
+                            <span className={`tb-chk${hechasCheck === totalCheck ? ' is-ok' : ''}`}>
+                              <FiCheckSquare aria-hidden="true" /> {hechasCheck}/{totalCheck}
+                            </span>
+                          )}
+                          {t.fecha_limite && (
+                            <span className={`tb-fecha${dias !== null && dias < 0 ? ' is-vencida' : dias !== null && dias <= 1 ? ' is-pronto' : ''}`}>
+                              <FiCalendar aria-hidden="true" /> {fechaCorta(t.fecha_limite)}
+                            </span>
+                          )}
+                          {dueno ? (
+                            <span className="tb-dueno">
+                              <span className="tb-av tb-av--sm" style={{ background: dueno.rol_color || '#2E37FF' }}>{iniciales(dueno.nombre)}</span>
+                              <b>{dueno.nombre}</b>
+                            </span>
+                          ) : <span className="tb-dueno is-vacio">Sin asignar</span>}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+// ── VISTA 4: CALENDARIO MENSUAL ESTILO NOTION ────────────────────────────────────────────────────────────────
+function VistaCalendario({ tareas, mapaCols, mapaMiembros, calMes, setCalMes, abrirDrawer }) {
+  const { y, m } = calMes;
+  const hoy = hoyYmd();
+  const nombreMes = new Date(y, m, 1).toLocaleDateString('es-VE', { month: 'long', year: 'numeric' });
+
+  const celdas = useMemo(() => {
+    const primero = new Date(y, m, 1);
+    const offset = (primero.getDay() + 6) % 7; // lunes = 0
+    const diasMes = new Date(y, m + 1, 0).getDate();
+    const total = Math.ceil((offset + diasMes) / 7) * 7;
+    const out = [];
+    for (let i = 0; i < total; i += 1) {
+      const d = new Date(y, m, 1 - offset + i);
+      const ymd = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      out.push({ ymd, dia: d.getDate(), delMes: d.getMonth() === m });
+    }
+    return out;
+  }, [y, m]);
+
+  const porDia = useMemo(() => {
+    const map = {};
+    tareas.forEach((t) => {
+      if (!t.fecha_limite) return;
+      const k = String(t.fecha_limite).slice(0, 10);
+      (map[k] ??= []).push(t);
+    });
+    return map;
+  }, [tareas]);
+
+  const sinFecha = useMemo(() => tareas.filter((t) => !t.fecha_limite), [tareas]);
+
+  const moverMes = (delta) => {
+    const d = new Date(y, m + delta, 1);
+    setCalMes({ y: d.getFullYear(), m: d.getMonth() });
+  };
+
+  return (
+    <div className="nt-cal-wrap">
+      <div className="nt-cal-cab">
+        <h2>{nombreMes.charAt(0).toUpperCase() + nombreMes.slice(1)}</h2>
+        <div className="nt-cal-nav">
+          <button type="button" className="ld-btn" onClick={() => { const d = new Date(); setCalMes({ y: d.getFullYear(), m: d.getMonth() }); }}>Hoy</button>
+          <button type="button" className="pn-ico pn-ico--chico" aria-label="Mes anterior" onClick={() => moverMes(-1)}><FiChevronLeft aria-hidden="true" /></button>
+          <button type="button" className="pn-ico pn-ico--chico" aria-label="Mes siguiente" onClick={() => moverMes(1)}><FiChevronRight aria-hidden="true" /></button>
+        </div>
+      </div>
+
+      <div className="nt-cal-grid">
+        {DIAS_SEMANA.map((d) => <div key={d} className="nt-cal-dow">{d}</div>)}
+        {celdas.map((c) => {
+          const items = porDia[c.ymd] ?? [];
+          const esHoy = c.ymd === hoy;
+          return (
+            <div key={c.ymd} className={`nt-cal-celda${c.delMes ? '' : ' is-fuera'}${esHoy ? ' is-hoy' : ''}`}>
+              <div className="nt-cal-celda__top">
+                <span className="nt-cal-num">{c.dia}</span>
+                <button type="button" className="nt-cal-add" title={`Crear tarea para el ${fechaCorta(c.ymd)}`}
+                  aria-label={`Crear tarea para ${c.ymd}`} onClick={() => abrirDrawer(null, { fecha_limite: c.ymd })}>
+                  <FiPlus aria-hidden="true" />
+                </button>
+              </div>
+              <div className="nt-cal-items">
+                {items.map((t) => {
+                  const colObj = mapaCols[t.columna_id];
+                  const dueno = mapaMiembros[t.asignado_a];
+                  return (
+                    <button key={t.id} type="button" className="nt-cal-item"
+                      style={{ borderLeftColor: colObj?.color ?? '#2E37FF' }}
+                      onClick={() => abrirDrawer(t)}
+                      title={`${t.titulo}${dueno ? ` · ${dueno.nombre}` : ''}${t.proyecto ? ` · ${t.proyecto}` : ''}`}>
+                      {dueno && <span className="nt-cal-av" style={{ background: dueno.rol_color || '#2E37FF' }}>{iniciales(dueno.nombre)}</span>}
+                      <span>{t.titulo}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {sinFecha.length > 0 && (
+        <section className="nt-cal-sinfecha">
+          <h3>Sin fecha límite ({sinFecha.length})</h3>
+          <div className="nt-cal-sinfecha__lista">
+            {sinFecha.map((t) => {
+              const dueno = mapaMiembros[t.asignado_a];
+              return (
+                <button key={t.id} type="button" className="nt-pill" onClick={() => abrirDrawer(t)}>
+                  <i style={{ background: mapaCols[t.columna_id]?.color ?? '#2E37FF' }} aria-hidden="true" />
+                  <span>{t.titulo}</span>
+                  {dueno && <b>{dueno.nombre}</b>}
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}
+
+// ── Panel lateral para crear o editar una tarea ──────────────────────────────────────────────────────────────
+function DrawerTarea({ inicial, columnas, miembros, proyectos, tagsExistentes, cerrar, alGuardar, alBorrar }) {
   const [f, setF] = useState(inicial);
   const [nuevoItem, setNuevoItem] = useState('');
   const [nuevaEtq, setNuevaEtq] = useState('');
@@ -596,8 +1400,8 @@ function DrawerTarea({ inicial, columnas, miembros, proyectos, cerrar, alGuardar
     set('checklist', (f.checklist ?? []).filter((x) => x.id !== id));
   };
 
-  const agregarEtq = () => {
-    const txt = nuevaEtq.trim().slice(0, 30);
+  const agregarEtq = (txtRaw) => {
+    const txt = String(txtRaw ?? nuevaEtq).trim().replace(/^#/, '').slice(0, 30);
     if (!txt || (f.etiquetas ?? []).includes(txt)) { setNuevaEtq(''); return; }
     set('etiquetas', [...(f.etiquetas ?? []), txt]);
     setNuevaEtq('');
@@ -634,6 +1438,8 @@ function DrawerTarea({ inicial, columnas, miembros, proyectos, cerrar, alGuardar
 
   const hechas = (f.checklist ?? []).filter((x) => x.hecha).length;
   const totalCheck = (f.checklist ?? []).length;
+  const sugerenciasTags = [...new Set([...tagsExistentes, 'App', 'Web', 'Diseño', 'Backend', 'Contrato', 'Pago', 'Marketing', 'Cliente'])]
+    .filter((t) => !(f.etiquetas ?? []).includes(t));
 
   return (
     <div className="pn-panel-fondo" onClick={cerrar} role="presentation">
@@ -656,7 +1462,7 @@ function DrawerTarea({ inicial, columnas, miembros, proyectos, cerrar, alGuardar
             </label>
 
             <label className="pn-campo pn-campo--medio">
-              <span className="pn-campo__nombre">Columna (estado)</span>
+              <span className="pn-campo__nombre">Estado (columna)</span>
               <select className="ld-campo" value={f.columna_id} onChange={(e) => set('columna_id', e.target.value)}>
                 {columnas.map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}
               </select>
@@ -734,13 +1540,13 @@ function DrawerTarea({ inicial, columnas, miembros, proyectos, cerrar, alGuardar
               </div>
             </div>
 
-            {/* Etiquetas */}
+            {/* Etiquetas (Tags) */}
             <div className="pn-campo">
-              <span className="pn-campo__nombre">Etiquetas <span className="pn-opcional">(opcional)</span></span>
+              <span className="pn-campo__nombre">Etiquetas / Tags <span className="pn-opcional">(opcional)</span></span>
               <div className="tb-etqs-ed">
                 {(f.etiquetas ?? []).map((et) => (
                   <span key={et} className="tb-etq-rem">
-                    {et}
+                    #{et}
                     <button type="button" aria-label={`Quitar ${et}`}
                       onClick={() => set('etiquetas', (f.etiquetas ?? []).filter((x) => x !== et))}>
                       <FiX aria-hidden="true" />
@@ -749,11 +1555,18 @@ function DrawerTarea({ inicial, columnas, miembros, proyectos, cerrar, alGuardar
                 ))}
               </div>
               <div className="pn-item pn-item--nuevo" style={{ marginTop: 6 }}>
-                <input className="ld-campo" maxLength={30} placeholder="Ej. Diseño, Backend, Pago, Urgente"
+                <input className="ld-campo" maxLength={30} placeholder="Escribe una etiqueta y pulsa Agregar"
                   value={nuevaEtq} onChange={(e) => setNuevaEtq(e.target.value)}
                   onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); agregarEtq(); } }} />
-                <button type="button" className="ld-btn" onClick={agregarEtq}>Agregar</button>
+                <button type="button" className="ld-btn" onClick={() => agregarEtq()}>Agregar</button>
               </div>
+              {sugerenciasTags.length > 0 && (
+                <div className="nt-tag-sug">
+                  {sugerenciasTags.slice(0, 8).map((s) => (
+                    <button key={s} type="button" onClick={() => agregarEtq(s)}>+ #{s}</button>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         </div>

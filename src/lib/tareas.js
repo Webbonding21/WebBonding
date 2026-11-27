@@ -40,6 +40,10 @@ let DEMO_TAREAS = [
     checklist: [], etiquetas: ['App'],
   },
 ];
+let DEMO_VISTAS = [
+  { id: 'v1', nombre: 'Por proyecto', tipo: 'board', config: { agrupar: 'proyecto', ordenar: 'prioridad', ocultarFinales: false }, orden: 1 },
+  { id: 'v2', nombre: 'Por responsable', tipo: 'board', config: { agrupar: 'responsable', ordenar: 'prioridad', ocultarFinales: false }, orden: 2 },
+];
 
 // ── Roles / Tipos de usuario ────────────────────────────────────────────────────────────────────────────────
 export async function listarRoles() {
@@ -115,12 +119,45 @@ export const crearUsuarioPanel = ({ correo, clave, nombre, rol }) =>
 export const eliminarUsuarioPanel = (id) =>
   llamarEquipoFn({ accion: 'eliminar_usuario', id });
 
-// ── Tablero de tareas (Trello) ──────────────────────────────────────────────────────────────────────────────
+// ── Tablero de tareas (Trello / Notion) ─────────────────────────────────────────────────────────────────────
 export async function cargarTableroTareas() {
-  if (DEMO) return { columnas: DEMO_COLS.map((c) => ({ ...c })), tareas: DEMO_TAREAS.map((t) => ({ ...t })) };
+  if (DEMO) {
+    return {
+      columnas: DEMO_COLS.map((c) => ({ ...c })),
+      tareas: DEMO_TAREAS.map((t) => ({ ...t })),
+      vistas: DEMO_VISTAS.map((v) => ({ ...v, config: { ...v.config } })),
+    };
+  }
   const { data, error } = await supabaseR4.rpc('tablero_tareas');
   if (error) throw error;
-  return data ?? { columnas: [], tareas: [] };
+  return data ?? { columnas: [], tareas: [], vistas: [] };
+}
+
+export async function guardarVistaTarea({ id = null, nombre, tipo = 'board', config = {} }) {
+  if (DEMO) {
+    if (id) {
+      const v = DEMO_VISTAS.find((x) => x.id === id);
+      if (v) Object.assign(v, { nombre, tipo, config: { ...config } });
+      return id;
+    }
+    const nid = `v-${Date.now()}`;
+    DEMO_VISTAS.push({ id: nid, nombre, tipo, config: { ...config }, orden: DEMO_VISTAS.length + 1 });
+    return nid;
+  }
+  const { data, error } = await supabaseR4.rpc('guardar_vista_tarea', {
+    p_id: id, p_nombre: nombre, p_tipo: tipo, p_config: config,
+  });
+  if (error) throw error;
+  return data;
+}
+
+export async function borrarVistaTarea(id) {
+  if (DEMO) {
+    DEMO_VISTAS = DEMO_VISTAS.filter((v) => v.id !== id);
+    return;
+  }
+  const { error } = await supabaseR4.rpc('borrar_vista_tarea', { p_id: id });
+  if (error) throw error;
 }
 
 export async function guardarColumnaTarea({ id = null, nombre, color = '#2E37FF', es_final = false }) {
