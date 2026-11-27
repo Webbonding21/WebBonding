@@ -858,7 +858,12 @@ export default function Tareas({ yo, alCambiar }) {
 
         <label className="ld-buscar nt-buscar">
           <FiSearch aria-hidden="true" />
-          <input className="ld-campo" type="search" placeholder="Buscar…" value={buscar} onChange={(e) => setBuscar(e.target.value)} />
+          <input type="search" placeholder="Buscar tareas, proyectos, responsables…" value={buscar} onChange={(e) => setBuscar(e.target.value)} />
+          {buscar && (
+            <button type="button" className="ld-buscar__borrar" aria-label="Limpiar búsqueda" onClick={() => setBuscar('')}>
+              <FiX aria-hidden="true" />
+            </button>
+          )}
         </label>
 
         {hayFiltrosActivos && (

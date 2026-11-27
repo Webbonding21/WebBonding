@@ -30,8 +30,9 @@
 .nt-ctrl.is-on select { color: #1d2cd6; }
 .nt-ctrl--btn { cursor: pointer; font: inherit; font-size: .82rem; font-weight: 600; color: var(--ink); }
 .nt-ctrl--btn:hover { border-color: var(--ink); }
-.nt-buscar { flex: 1 1 180px; min-width: 150px; }
-.nt-buscar .ld-campo { padding: .44em .7em .44em 2.1em; font-size: .84rem; }
+.nt-buscar { flex: 1 1 200px; min-width: 160px; padding: 0 .45rem 0 .75rem; border-width: 1px; border-radius: 10px; }
+.nt-buscar input { padding: .42em 0; font-size: .84rem; }
+.nt-buscar .ld-buscar__borrar { width: 22px; height: 22px; font-size: .78rem; }
 .nt-limpiar { display: inline-flex; align-items: center; gap: 4px; padding: 5px 10px; border: 1px solid #f3b5ae; border-radius: 10px;
   background: #fdecea; color: #b42318; font: inherit; font-size: .8rem; font-weight: 700; cursor: pointer; }
 
