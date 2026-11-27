@@ -297,3 +297,68 @@ export function correoResumenPagos(listos: ItemResumenPago[], faltaAvance: ItemR
     texto: lineasTxt.join('\n'),
   };
 }
+
+export function correoRecordatorioPago(
+  s: Sobre,
+  destinatario: { nombre: string; correo: string; esEquipo?: boolean },
+  pago: { titulo: string; monto?: string | null; fecha_vencimiento?: string | null; dias?: number | null; nota?: string | null },
+  mensajeExtra?: string | null,
+  urlVer?: string | null,
+) {
+  const esEquipo = Boolean(destinatario.esEquipo);
+  const dias = pago.dias ?? null;
+  const vencido = dias !== null && dias < 0;
+  const bd = vencido ? '#DC2626' : '#2E37FF';
+  const bg = vencido ? '#FEF2F2' : '#F4F5FF';
+  const chipBg = vencido ? '#FEE2E2' : '#E0E7FF';
+  const chipCol = vencido ? '#991B1B' : '#1E3A8A';
+  const etiqueta = dias !== null ? etiquetaDias(dias) : 'Pago pendiente';
+  const prefijo = esEquipo ? '[Interno] ' : '';
+  const asunto = `${prefijo}Recordatorio de pago · ${pago.titulo} · ${s.codigo}`;
+
+  const saludo = esEquipo
+    ? `<p style="margin-top:0">Recordatorio manual enviado a tu correo interno para el contrato <b>${esc(s.titulo)}</b> (${esc(s.codigo)}).</p>`
+    : `<p style="margin-top:0">Hola ${esc(primer(destinatario.nombre))}, te compartimos un recordatorio cordial del pago correspondiente a <b>${esc(s.titulo)}</b> (${esc(s.codigo)}):</p>`;
+
+  const tarjeta = `<div style="border-left:4px solid ${bd};background:${bg};border-radius:10px;padding:14px 16px;margin:14px 0">
+    <div style="margin-bottom:6px">
+      <span style="display:inline-block;background:${chipBg};color:${chipCol};font-size:11px;font-weight:bold;padding:2px 9px;border-radius:99px">${esc(etiqueta)}</span>
+      <span style="font-size:12px;color:#555;margin-left:6px;font-family:monospace">${esc(s.codigo)}</span>
+    </div>
+    <div style="font-size:16px;font-weight:bold;color:#0E0E11">${esc(pago.titulo)}</div>
+    ${pago.monto ? `<div style="font-size:18px;font-weight:bold;color:#2E37FF;margin-top:4px">${esc(pago.monto)}</div>` : ''}
+    ${pago.fecha_vencimiento ? `<div style="font-size:13px;color:#444;margin-top:4px">Fecha prevista: <b>${esc(fechaDMY(pago.fecha_vencimiento))}</b></div>` : ''}
+    ${pago.nota ? `<div style="font-size:12px;color:#555;margin-top:6px">${esc(pago.nota)}</div>` : ''}
+  </div>`;
+
+  const extra = mensajeExtra?.trim()
+    ? `<p style="background:#F3EFE6;border-radius:10px;padding:12px 14px">${esc(mensajeExtra.trim()).replace(/\n/g, '<br>')}</p>`
+    : '';
+  const cierre = esEquipo
+    ? '<p>Puedes gestionar este pago o marcarlo como pagado desde el panel de contratos.</p>'
+    : '<p>Si ya realizaste este pago, por favor envíanos el comprobante respondiendo este correo o por WhatsApp al <b>0422-057-9731</b> para actualizar el registro y cargar tu respaldo.</p>';
+
+  const boton = urlVer ? { texto: esEquipo ? 'Abrir panel de contratos' : 'Ver mi contrato y pagos', url: urlVer } : undefined;
+  const pie = esEquipo
+    ? 'Recordatorio interno manual enviado desde webbonding.net/admin/contratos.'
+    : 'Web Bonding, C.A. · WhatsApp 0422-057-9731 · Si ya realizaste este pago, puedes ignorar este recordatorio o responder con tu comprobante.';
+
+  const txt = [
+    esEquipo ? `Recordatorio interno de pago (${s.codigo} · ${s.titulo})` : `Hola ${primer(destinatario.nombre)}, recordatorio cordial de pago de «${s.titulo}» (${s.codigo}):`,
+    '',
+    `Cuota: ${pago.titulo}`,
+    pago.monto ? `Monto: ${pago.monto}` : '',
+    pago.fecha_vencimiento ? `Fecha prevista: ${fechaDMY(pago.fecha_vencimiento)} (${etiqueta})` : '',
+    mensajeExtra?.trim() ? `\n${mensajeExtra.trim()}` : '',
+    '',
+    esEquipo ? `Panel: ${urlVer ?? `${SITIO()}/admin/contratos`}` : 'Si ya realizaste el pago, respóndenos con el comprobante o escríbenos por WhatsApp al 0422-057-9731.',
+  ].filter(Boolean).join('\n');
+
+  return {
+    para: destinatario.correo,
+    nombre: destinatario.nombre,
+    asunto,
+    html: marco('Recordatorio de pago', `${saludo}${tarjeta}${extra}${cierre}`, boton, pie),
+    texto: txt,
+  };
+}

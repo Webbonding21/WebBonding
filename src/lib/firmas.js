@@ -57,6 +57,7 @@ export const anularSobre = (id, motivo) => llamar({ accion: 'anular', id, motivo
 export const cerrarSobre = (id) => llamar({ accion: 'cerrar', id }, { admin: true });
 export const quitarFacturaPago = (sobre_id, pago_id) => llamar({ accion: 'quitar_factura', sobre_id, pago_id }, { admin: true });
 export const borrarPago = (sobre_id, pago_id) => llamar({ accion: 'borrar_pago', sobre_id, pago_id }, { admin: true });
+export const recordarPago = (datos) => llamar({ accion: 'recordar_pago', ...datos }, { admin: true });
 export const enviarResumenPagos = (forzar = true) => llamar({ accion: 'resumen_pagos', forzar }, { admin: true });
 
 export function guardarSobre(datos, archivos = []) {

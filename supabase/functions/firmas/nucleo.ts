@@ -12,7 +12,7 @@ import { sellar } from './sello.ts';
 import * as avisos from './avisos.ts';
 import * as almacen from './almacen.ts';
 import {
-  env, sha256, base64, horaVE, enlaceFirma, ocultarCorreo, ocultarCedula, ocultarTelefono, soloDigitos,
+  env, sha256, base64, horaVE, enlaceFirma, SITIO, ocultarCorreo, ocultarCedula, ocultarTelefono, soloDigitos,
 } from './entorno.ts';
 
 // deno-lint-ignore no-explicit-any
@@ -85,7 +85,7 @@ export async function manejar(req: Request): Promise<Response> {
     const privadas: Record<string, (c: Fila, x: Ctx & { admin: Fila }, f: FormData | null) => Promise<unknown>> = {
       listar, detalle, guardar, borrar, enviar, recordar, anular, cerrar: cerrarAdmin,
       guardar_pago: guardarPago, quitar_factura: quitarFactura, borrar_pago: borrarPago,
-      resumen_pagos: resumenPagosAdmin,
+      recordar_pago: recordarPago, resumen_pagos: resumenPagosAdmin,
     };
     if (accion === 'archivo') return await archivo(cuerpo, admin);
     if (privadas[accion]) return json(await privadas[accion](cuerpo, { ...ctx, admin }, formulario));
@@ -166,6 +166,7 @@ export function describir(e: Fila, nombres: Record<string, string>) {
           ? `Quitó marca de avance entregado en «${d.titulo ?? 'un pago'}»`
           : `Actualizó «${d.titulo ?? 'un pago'}» (${d.estado === 'pagado' ? 'pagado' : 'pendiente'}${d.numero_factura ? ` · ${d.numero_factura}` : ''})`,
     pago_factura_quitada: `Quitó la factura PDF de «${d.titulo ?? 'un pago'}»`,
+    pago_recordatorio: `Envió recordatorio de pago de «${d.titulo ?? 'un pago'}» (${d.destino === 'equipo' ? 'interno' : 'al cliente'}: ${d.destinatarios ?? ''})`,
   };
   return { texto: textos[e.tipo] ?? e.tipo, quien };
 }
@@ -233,6 +234,8 @@ function pagoAdmin(p: Fila) {
     avance_entregado_en: soloFecha(p.avance_entregado_en),
     recordar_auto: p.recordar_auto !== false,
     ultimo_recordatorio_en: p.ultimo_recordatorio_en ?? null,
+    ultimo_recordatorio_cliente_en: p.ultimo_recordatorio_cliente_en ?? null,
+    ultimo_recordatorio_destino: p.ultimo_recordatorio_destino ?? null,
     tiene_factura: Boolean(p.factura_ruta), factura_nombre: p.factura_nombre ?? null,
     factura_sha256: p.factura_sha256 ?? null, factura_bytes: p.factura_bytes ?? null,
     factura_paginas: p.factura_paginas ?? null, factura_subida_en: p.factura_subida_en ?? null,
@@ -1075,4 +1078,74 @@ async function resumenPagosAdmin(c: Fila) {
     forzar: c.forzar !== false,
     soloConsultar: c.solo_consultar === true,
   });
+}
+
+async function recordarPago(c: Fila, ctx: CtxAdmin) {
+  const s = await sobreAdmin(c.sobre_id);
+  if (s.estado === 'anulado') throw new Fallo(409, 'Este sobre está anulado.');
+  const pagoId = UUID.test(String(c.pago_id ?? '')) ? String(c.pago_id) : null;
+  if (!pagoId) throw new Fallo(404, 'Ese pago no está en el sobre.');
+  const [p] = await db()`select * from web_bonding.firma_pagos where id = ${pagoId} and sobre_id = ${s.id}`;
+  if (!p) throw new Fallo(404, 'Ese pago no está en el sobre.');
+  if (p.estado === 'pagado') throw new Fallo(409, 'Este pago ya está marcado como pagado.');
+  if (!avisos.hayCorreo()) throw new Fallo(400, 'Falta configurar el correo en Supabase para enviar recordatorios.');
+
+  const destino = c.destino === 'cliente' ? 'cliente' : 'equipo';
+  const mensajeExtra = String(c.mensaje_extra ?? '').trim().slice(0, 800) || null;
+  const hoy = hoyVE();
+  const fv = soloFecha(p.fecha_vencimiento);
+  const dias = fv ? diferenciaDias(fv, hoy) : null;
+  const datosPago = { titulo: p.titulo, monto: p.monto ?? null, fecha_vencimiento: fv, dias, nota: p.nota ?? null };
+
+  const enviados: string[] = [];
+  const errores: string[] = [];
+
+  if (destino === 'equipo') {
+    const correoEquipo = env('FIRMAS_RESPONDER_A') ?? 'webbonding21@gmail.com';
+    await avisos.enviarCorreo(
+      avisos.correoRecordatorioPago(
+        s,
+        { nombre: 'Web Bonding', correo: correoEquipo, esEquipo: true },
+        datosPago,
+        mensajeExtra,
+        `${SITIO()}/admin/contratos`,
+      ),
+    );
+    enviados.push(correoEquipo);
+    await db().begin(async (tx) => {
+      await tx`update web_bonding.firma_pagos set ultimo_recordatorio_en = now() where id = ${p.id} and sobre_id = ${s.id}`;
+      if (s.estado !== 'borrador') {
+        await registrar(tx, s.id, null, 'pago_recordatorio', {
+          usuario: ctx.admin.correo, pago_id: p.id, titulo: p.titulo, monto: p.monto,
+          destino: 'equipo', destinatarios: correoEquipo,
+        }, ctx);
+      }
+    });
+  } else {
+    if (s.estado === 'borrador') {
+      throw new Fallo(409, 'Este sobre todavía es borrador: envíalo a firmar antes de mandar recordatorios de pago al cliente.');
+    }
+    const correoWb = (env('FIRMAS_RESPONDER_A') ?? 'webbonding21@gmail.com').toLowerCase();
+    const clientes = (await firmantesDe(s.id)).filter((f) => String(f.correo ?? '').toLowerCase() !== correoWb);
+    if (!clientes.length) throw new Fallo(400, 'No hay correos de cliente registrados en los firmantes de este sobre.');
+    for (const f of clientes) {
+      await avisos.enviarCorreo(
+        avisos.correoRecordatorioPago(s, { nombre: f.nombre, correo: f.correo, esEquipo: false }, datosPago, mensajeExtra, enlaceFirma(f.token)),
+      ).then(() => enviados.push(f.correo))
+        .catch((e) => errores.push(`${f.correo}: ${(e as Error).message}`));
+    }
+    if (!enviados.length) throw new Fallo(500, `No se pudo enviar el recordatorio: ${errores.join(' · ')}`);
+    const destTexto = enviados.join(', ').slice(0, 240);
+    await db().begin(async (tx) => {
+      await tx`update web_bonding.firma_pagos
+          set ultimo_recordatorio_cliente_en = now(), ultimo_recordatorio_destino = ${destTexto}
+        where id = ${p.id} and sobre_id = ${s.id}`;
+      await registrar(tx, s.id, null, 'pago_recordatorio', {
+        usuario: ctx.admin.correo, pago_id: p.id, titulo: p.titulo, monto: p.monto,
+        destino: 'cliente', destinatarios: destTexto,
+      }, ctx);
+    });
+  }
+
+  return { ...(await detalle({ id: s.id })), destinatarios: enviados, errores };
 }

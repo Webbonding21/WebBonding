@@ -209,6 +209,8 @@ create table if not exists web_bonding.firma_pagos (
   avance_entregado_en date,
   recordar_auto     boolean not null default true,
   ultimo_recordatorio_en timestamptz,
+  ultimo_recordatorio_cliente_en timestamptz,
+  ultimo_recordatorio_destino text check (length(ultimo_recordatorio_destino) <= 240),
   creado_en         timestamptz not null default now()
 );
 alter table web_bonding.firma_pagos
@@ -216,7 +218,9 @@ alter table web_bonding.firma_pagos
   add column if not exists avance_entregado boolean not null default false,
   add column if not exists avance_entregado_en date,
   add column if not exists recordar_auto boolean not null default true,
-  add column if not exists ultimo_recordatorio_en timestamptz;
+  add column if not exists ultimo_recordatorio_en timestamptz,
+  add column if not exists ultimo_recordatorio_cliente_en timestamptz,
+  add column if not exists ultimo_recordatorio_destino text check (length(ultimo_recordatorio_destino) <= 240);
 create index if not exists firma_pagos_sobre on web_bonding.firma_pagos (sobre_id, orden);
 create index if not exists firma_pagos_sha256 on web_bonding.firma_pagos (factura_sha256) where factura_sha256 is not null;
 create index if not exists firma_pagos_pendientes_fecha

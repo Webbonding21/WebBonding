@@ -13,6 +13,7 @@
 .ct-chip.is-gris { background: rgba(14, 14, 17, .07); color: #4a4a52; }
 .ct-chip.is-ambar { background: #fff3d6; color: #8a5a00; }
 .ct-chip.is-verde { background: #e2f5e8; color: #15803D; }
+.ct-chip.is-azul { background: #e7ebff; color: #1d2cd6; }
 .ct-chip.is-rojo { background: #fdecea; color: #b42318; }
 
 .ct-filtros { display: grid; grid-template-columns: minmax(0, 1fr) 200px; gap: 10px; }
@@ -69,6 +70,7 @@
 .ct-ev__hora, .ct-ev__ip { color: var(--ink-60); font-size: .78rem; }
 .ct-ev__ip { font-family: var(--font-mono); text-align: right; overflow-wrap: anywhere; }
 .ct-ev.is-firmado, .ct-ev.is-completado, .ct-ev.is-pago_factura { background: #f6fcf7; }
+.ct-ev.is-pago_recordatorio { background: #f4f6ff; }
 .ct-ev.is-rechazado, .ct-ev.is-anulado, .ct-ev.is-cierre_fallido, .ct-ev.is-codigo_fallido, .ct-ev.is-cedula_incorrecta, .ct-ev.is-pago_factura_quitada { background: #fff7f6; }
 
 /* pagos y facturas fiscales */
@@ -88,8 +90,20 @@
 .ct-pago__monto { font-family: var(--font-mono); font-size: .86rem; font-weight: 700; color: var(--ink); }
 .ct-pago__meta { margin: 0; font-size: .82rem; color: var(--ink-60); line-height: 1.4; }
 .ct-pago__nota { margin: 0; font-size: .82rem; color: #2b2b30; line-height: 1.4; }
+.ct-pago__rec-estado { display: flex; flex-direction: column; gap: 3px; margin-top: 4px; padding: 7px 10px; border-radius: 10px; background: #f5f6ff; font-size: .78rem; color: #2b3070; }
+.ct-pago__rec-estado span { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.ct-pago__rec-estado svg { flex: none; color: var(--electric); }
 .ct-pago__rapidas { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
 .ct-pago__rapidas .ld-btn { padding: .42em .8em; font-size: .82rem; }
+.ct-rec-previa { padding: 12px; border-radius: 12px; background: var(--paper); border: 1px solid var(--line-light); display: flex; flex-direction: column; gap: 8px; }
+.ct-rec-previa__tag { font-size: .72rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--electric); }
+.ct-rec-previa__asunto { margin: 0; font-size: .82rem; color: #2b2b30; line-height: 1.45; }
+.ct-rec-previa__card { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 10px 12px; border-radius: 10px; background: #fff; border-left: 4px solid var(--electric); }
+.ct-rec-previa__card.is-vencido { border-left-color: #b42318; background: #fffafa; }
+.ct-rec-previa__card b { font-size: .92rem; }
+.ct-rec-previa__monto { font-family: var(--font-mono); font-size: .96rem; font-weight: 700; color: var(--electric); }
+.ct-rec-previa__card i { font-style: normal; font-size: .8rem; color: var(--ink-60); }
+.ct-rec-previa__card p { margin: 4px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--paper); font-size: .82rem; white-space: pre-line; width: 100%; }
 .ct-pago__acc { display: flex; gap: 6px; flex: none; }
 
 .ct-pago__fac { padding: 10px 12px; border-radius: 12px; background: var(--paper); border: 1px dashed var(--line-light); display: flex; flex-direction: column; gap: 10px; }

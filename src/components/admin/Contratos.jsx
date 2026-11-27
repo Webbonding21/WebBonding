@@ -10,7 +10,7 @@ import {
 } from 'react-icons/fi';
 import {
   anularSobre, bajarArchivo, borrarPago, borrarSobre, cerrarSobre, detalleSobre, enviarResumenPagos, enviarSobre, fechaCorta, fechaHora,
-  guardarPago, guardarSobre, listarSobres, quitarFacturaPago, recordarFirmante,
+  guardarPago, guardarSobre, listarSobres, quitarFacturaPago, recordarFirmante, recordarPago,
 } from '../../lib/firmas';
 import '../../assets/Contratos.css';
 
@@ -304,6 +304,7 @@ function Detalle({ id, volver, editar, avisar }) {
 
       <PagosSobre
         sobre={s}
+        firmantes={firmantes}
         pagos={pagos}
         hayCorreo={d.canales.includes('correo')}
         ocupado={ocupado}
@@ -346,15 +347,24 @@ function Detalle({ id, volver, editar, avisar }) {
 }
 
 // ── Plan de pagos y facturas fiscales firmadas ───────────────────────────────────────────────────────────────
-function PagosSobre({ sobre, pagos, hayCorreo, ocupado, hacer, alError }) {
+function PagosSobre({ sobre, firmantes = [], pagos, hayCorreo, ocupado, hacer, alError }) {
   const [subiendo, setSubiendo] = useState(null); // { pagoId, archivo, numero_factura, pagado_en, nota, notificar }
   const [editando, setEditando] = useState(null); // null | { pago_id?, titulo, porcentaje, monto, fecha_vencimiento, estado, pagado_en, numero_factura, nota }
+  const [recordando, setRecordando] = useState(null); // null | { pagoId, destino: 'cliente'|'equipo', mensaje_extra }
+  const [waCopiado, setWaCopiado] = useState('');
   const puedeEditar = sobre.estado !== 'anulado';
   const pagados = pagos.filter((p) => p.estado === 'pagado').length;
   const conFactura = pagos.filter((p) => p.tiene_factura).length;
+  const clientes = useMemo(
+    () => firmantes.filter((f) => String(f.correo ?? '').trim().toLowerCase() !== WB.correo),
+    [firmantes],
+  );
+  const correosCliente = clientes.map((f) => f.correo).join(', ');
+  const puedeRecordarCliente = sobre.estado !== 'borrador' && clientes.length > 0;
 
   const abrirSubir = (p) => {
     setEditando(null);
+    setRecordando(null);
     setSubiendo({
       pagoId: p.id,
       archivo: null,
@@ -398,6 +408,7 @@ function PagosSobre({ sobre, pagos, hayCorreo, ocupado, hacer, alError }) {
 
   const abrirEditar = (p = null) => {
     setSubiendo(null);
+    setRecordando(null);
     setEditando(p ? {
       pago_id: p.id,
       titulo: p.titulo ?? '',
@@ -413,6 +424,64 @@ function PagosSobre({ sobre, pagos, hayCorreo, ocupado, hacer, alError }) {
       avance_entregado_en: p.avance_entregado_en ?? '',
       recordar_auto: p.recordar_auto !== false,
     } : { ...PAGO_VACIO, pago_id: null });
+  };
+
+  const abrirRecordar = (p) => {
+    setSubiendo(null);
+    setEditando(null);
+    setRecordando((prev) => (prev?.pagoId === p.id ? null : {
+      pagoId: p.id,
+      destino: puedeRecordarCliente ? 'cliente' : 'equipo',
+      mensaje_extra: '',
+    }));
+  };
+
+  const textoWhatsAppPago = (p, extra = '') => {
+    const saludo = clientes[0]?.nombre
+      ? `Hola ${clientes[0].nombre.trim().split(/\s+/)[0].replace(/^./, (c) => c.toUpperCase()).toLowerCase().replace(/^./, (c) => c.toUpperCase())},`
+      : 'Hola,';
+    const lineas = [
+      `${saludo} te escribo con un recordatorio cordial del pago de *${sobre.titulo}* (${sobre.codigo}):`,
+      '',
+      `• *Cuota:* ${p.titulo}`,
+      p.monto ? `• *Monto:* ${p.monto}` : '',
+      p.fecha_vencimiento ? `• *Fecha prevista:* ${fechaCorta(p.fecha_vencimiento)}` : '',
+      extra.trim() ? `\n${extra.trim()}` : '',
+      '',
+      'Si ya realizaste el pago, por favor compárteme el comprobante por aquí para actualizar el registro. ¡Gracias!',
+    ].filter(Boolean);
+    return lineas.join('\n');
+  };
+
+  const copiarWaPago = async (p, extra = '') => {
+    const txt = textoWhatsAppPago(p, extra);
+    try {
+      await navigator.clipboard.writeText(txt);
+      setWaCopiado(p.id);
+      setTimeout(() => setWaCopiado(''), 2200);
+    } catch {
+      window.prompt('Copia el mensaje para WhatsApp:', txt);
+    }
+  };
+
+  const enviarRecordatorioManual = async (e, p) => {
+    e.preventDefault();
+    if (!recordando) return;
+    const paraCliente = recordando.destino === 'cliente';
+    if (paraCliente && !window.confirm(`¿Enviar recordatorio de «${p.titulo}» por correo a ${correosCliente}?`)) return;
+    const r = await hacer(
+      `rec-${p.id}`,
+      () => recordarPago({
+        sobre_id: sobre.id,
+        pago_id: p.id,
+        destino: recordando.destino,
+        mensaje_extra: recordando.mensaje_extra,
+      }),
+      paraCliente
+        ? `Recordatorio enviado por correo al cliente (${correosCliente}).`
+        : 'Recordatorio enviado a tu correo (webbonding21@gmail.com).',
+    );
+    if (r) setRecordando(null);
   };
 
   const alternarAvance = (p) => {
@@ -482,9 +551,15 @@ function PagosSobre({ sobre, pagos, hayCorreo, ocupado, hacer, alError }) {
           {pagos.map((p, idx) => {
             const abiertoSubir = subiendo?.pagoId === p.id;
             const abiertoEditar = editando?.pago_id === p.id;
+            const abiertoRecordar = recordando?.pagoId === p.id;
             const dias = p.estado === 'pendiente' ? diasHasta(p.fecha_vencimiento) : null;
             const listoParaCobrar = !p.requiere_avance || p.avance_entregado;
             const vencido = p.estado === 'pendiente' && listoParaCobrar && dias !== null && dias < 0;
+            const etiquetaPrevia = dias === null
+              ? 'Pago pendiente'
+              : dias < 0
+                ? `Vencido hace ${Math.abs(dias)} ${Math.abs(dias) === 1 ? 'día' : 'días'}`
+                : dias === 0 ? 'Vence hoy' : dias === 1 ? 'Mañana' : `En ${dias} días`;
             return (
               <li key={p.id} className={`ct-pago${p.estado === 'pagado' && p.tiene_factura ? ' is-listo' : ''}${vencido ? ' is-vencido' : ''}`}>
                 <div className="ct-pago__cab">
@@ -505,7 +580,9 @@ function PagosSobre({ sobre, pagos, hayCorreo, ocupado, hacer, alError }) {
                           ? <span className="ct-chip is-verde">Avance entregado{p.avance_entregado_en ? ` · ${fechaCorta(p.avance_entregado_en)}` : ''}</span>
                           : <span className={`ct-chip is-${dias !== null && dias <= 3 ? 'ambar' : 'gris'}`}>Falta entregar avance</span>
                       )}
-                      {p.estado === 'pendiente' && p.recordar_auto === false && <span className="ct-chip is-gris">Sin recordatorio</span>}
+                      {p.ultimo_recordatorio_cliente_en && <span className="ct-chip is-azul">Recordado al cliente</span>}
+                      {p.estado === 'pendiente' && p.ultimo_recordatorio_en && <span className="ct-chip is-azul">Aviso enviado a tu correo</span>}
+                      {p.estado === 'pendiente' && p.recordar_auto === false && <span className="ct-chip is-gris">Sin recordatorio auto</span>}
                     </div>
                     <p className="ct-pago__meta">
                       {[
@@ -515,6 +592,19 @@ function PagosSobre({ sobre, pagos, hayCorreo, ocupado, hacer, alError }) {
                       ].filter(Boolean).join(' · ') || 'Sin fecha definida'}
                     </p>
                     {p.nota && <p className="ct-pago__nota">{p.nota}</p>}
+                    {(p.ultimo_recordatorio_en || p.ultimo_recordatorio_cliente_en || (p.estado === 'pendiente' && p.recordar_auto !== false && p.fecha_vencimiento)) && (
+                      <div className="ct-pago__rec-estado">
+                        {p.ultimo_recordatorio_en && (
+                          <span><FiCheck aria-hidden="true" /> Aviso interno enviado el <b>{fechaHora(p.ultimo_recordatorio_en)}</b> (webbonding21@gmail.com)</span>
+                        )}
+                        {p.ultimo_recordatorio_cliente_en && (
+                          <span><FiSend aria-hidden="true" /> Recordatorio al cliente enviado el <b>{fechaHora(p.ultimo_recordatorio_cliente_en)}</b>{p.ultimo_recordatorio_destino ? ` (${p.ultimo_recordatorio_destino})` : ''}</span>
+                        )}
+                        {!p.ultimo_recordatorio_en && !p.ultimo_recordatorio_cliente_en && p.estado === 'pendiente' && p.recordar_auto !== false && p.fecha_vencimiento && (
+                          <span><FiBell aria-hidden="true" /> Recordatorio automático activo (8:30 a. m. VET a tu correo, desde 3 días antes)</span>
+                        )}
+                      </div>
+                    )}
                     {puedeEditar && p.estado === 'pendiente' && (
                       <div className="ct-pago__rapidas">
                         {p.requiere_avance && (
@@ -522,6 +612,11 @@ function PagosSobre({ sobre, pagos, hayCorreo, ocupado, hacer, alError }) {
                             disabled={Boolean(ocupado)} onClick={() => alternarAvance(p)}>
                             <FiCheckCircle aria-hidden="true" />{' '}
                             {ocupado === `av-${p.id}` ? 'Guardando…' : p.avance_entregado ? 'Quitar marca de avance' : 'Marcar avance entregado'}
+                          </button>
+                        )}
+                        {hayCorreo && (
+                          <button type="button" className="ld-btn" disabled={Boolean(ocupado)} onClick={() => abrirRecordar(p)}>
+                            <FiBell aria-hidden="true" /> {abiertoRecordar ? 'Cerrar recordatorio' : 'Recordar pago'}
                           </button>
                         )}
                         <button type="button" className="ld-btn" disabled={Boolean(ocupado)} onClick={() => marcarPagadoRapido(p)}>
@@ -543,6 +638,55 @@ function PagosSobre({ sobre, pagos, hayCorreo, ocupado, hacer, alError }) {
                     </div>
                   )}
                 </div>
+
+                {abiertoRecordar && (
+                  <form className="ct-pago__form" onSubmit={(e) => enviarRecordatorioManual(e, p)}>
+                    <div className="ct-grid">
+                      <label className="ct-campo ct-campo--ancho">
+                        <span>¿A quién enviar el recordatorio por correo?</span>
+                        <select className="ld-campo" value={recordando.destino}
+                          onChange={(e) => setRecordando((x) => (x ? { ...x, destino: e.target.value } : x))}>
+                          {puedeRecordarCliente && (
+                            <option value="cliente">Al cliente ({correosCliente})</option>
+                          )}
+                          <option value="equipo">Solo a mi correo (webbonding21@gmail.com)</option>
+                        </select>
+                        {!puedeRecordarCliente && (
+                          <i>El sobre está en borrador: cuando lo envíes a firmar podrás mandar el recordatorio directo al cliente.</i>
+                        )}
+                      </label>
+                      <label className="ct-campo ct-campo--ancho">
+                        <span>Nota adicional en el correo <em>(opcional · ej. datos de pago Banco R4 o Binance)</em></span>
+                        <textarea className="ld-campo" rows={2} maxLength={800} value={recordando.mensaje_extra}
+                          placeholder="Puedes pagar por Pago Móvil Banco R4 (0422-7198014 · RIF J-50804362-6) o en divisas."
+                          onChange={(e) => setRecordando((x) => (x ? { ...x, mensaje_extra: e.target.value } : x))} />
+                      </label>
+                    </div>
+                    <div className="ct-rec-previa">
+                      <span className="ct-rec-previa__tag">Vista previa del correo</span>
+                      <p className="ct-rec-previa__asunto">
+                        <b>Para:</b> {recordando.destino === 'cliente' ? correosCliente : 'webbonding21@gmail.com'}<br />
+                        <b>Asunto:</b> {recordando.destino === 'equipo' ? '[Interno] ' : ''}Recordatorio de pago · {p.titulo} · {sobre.codigo}
+                      </p>
+                      <div className={`ct-rec-previa__card${vencido ? ' is-vencido' : ''}`}>
+                        <span className={`ct-chip is-${vencido ? 'rojo' : 'azul'}`}>{etiquetaPrevia}</span>
+                        <b>{p.titulo}</b>
+                        {p.monto && <span className="ct-rec-previa__monto">{p.monto}</span>}
+                        {p.fecha_vencimiento && <i>Fecha prevista: {fechaCorta(p.fecha_vencimiento)}</i>}
+                        {recordando.mensaje_extra.trim() && <p>{recordando.mensaje_extra.trim()}</p>}
+                      </div>
+                    </div>
+                    <div className="ct-pago__form-pie">
+                      <button type="button" className="ld-btn" onClick={() => copiarWaPago(p, recordando.mensaje_extra)}>
+                        {waCopiado === p.id ? <><FiCheck aria-hidden="true" /> Copiado</> : <><FiCopy aria-hidden="true" /> Copiar para WhatsApp</>}
+                      </button>
+                      <button type="button" className="ld-btn" onClick={() => setRecordando(null)} disabled={Boolean(ocupado)}>Cancelar</button>
+                      <button type="submit" className="ld-btn ld-btn--primario" disabled={Boolean(ocupado)}>
+                        <FiSend aria-hidden="true" /> {ocupado === `rec-${p.id}` ? 'Enviando…' : 'Enviar recordatorio'}
+                      </button>
+                    </div>
+                  </form>
+                )}
 
                 {abiertoEditar && (
                   <FormPago
