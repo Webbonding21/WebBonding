@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Helmet } from 'react-helmet-async';
 import { Link, Navigate, useLocation, useParams } from 'react-router-dom';
-import { FiAlertTriangle, FiArrowLeft, FiArrowUpRight, FiLogOut, FiMenu, FiX } from 'react-icons/fi';
+import { FiAlertTriangle, FiArrowLeft, FiArrowUpRight, FiLogOut, FiMenu, FiSidebar, FiX } from 'react-icons/fi';
 import { supabaseR4 } from '../components/r4/r4Api';
 import AccesoEquipo from '../components/AccesoEquipo';
 import CambiarClave from '../components/CambiarClave';
@@ -102,6 +102,29 @@ function Panel({ sesion, acceso, recargarAcceso }) {
   const [nuevos, setNuevos] = useState(null); // leads sin contactar
   const [tareasRes, setTareasRes] = useState(null); // { pendientes, mias, urgentes, vencidas, proximas }
   const [menu, setMenu] = useState(false); // el menú en el teléfono
+  const [plegado, setPlegado] = useState(() => {
+    try { return localStorage.getItem('wb_panel_lado_cerrado') === '1'; } catch { return false; }
+  });
+
+  const alternarLado = useCallback(() => {
+    setPlegado((v) => {
+      const sig = !v;
+      try { localStorage.setItem('wb_panel_lado_cerrado', sig ? '1' : '0'); } catch { /* sin storage */ }
+      return sig;
+    });
+  }, []);
+
+  // atajo estilo Notion (⌘\ o Ctrl+\) para abrir/cerrar el menú lateral
+  useEffect(() => {
+    const atajo = (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === '\\') {
+        e.preventDefault();
+        alternarLado();
+      }
+    };
+    document.addEventListener('keydown', atajo);
+    return () => document.removeEventListener('keydown', atajo);
+  }, [alternarLado]);
 
   // los números del menú: se piden al entrar y después de cada cambio
   const refrescar = useCallback(() => {
@@ -130,12 +153,15 @@ function Panel({ sesion, acceso, recargarAcceso }) {
   const nombreMostrar = acceso.nombre || sesion.user?.email;
 
   return (
-    <div className={`pn-shell${menu ? ' is-menu' : ''}`}>
+    <div className={`pn-shell${menu ? ' is-menu' : ''}${plegado ? ' is-plegado' : ''}`}>
       <Helmet><title>{seccion.id === 'inicio' ? 'Panel · Web Bonding' : `${seccion.nombre} · Panel · Web Bonding`}</title></Helmet>
 
-      <aside className="pn-lado" aria-label="Menú del panel">
+      <aside className="pn-lado" aria-label="Menú del panel" aria-hidden={plegado || undefined}>
         <div className="pn-lado__cab">
           <Link to={aqui('/admin')} className="pn-lado__marca"><img src="/logoenblanco.png" alt="" /> <span><b>Panel</b> Web Bonding</span></Link>
+          <button type="button" className="pn-lado__plegar" onClick={alternarLado} aria-label="Ocultar menú lateral" title="Ocultar menú (⌘\)">
+            <FiSidebar aria-hidden="true" />
+          </button>
           <button type="button" className="pn-lado__cerrar" onClick={() => setMenu(false)} aria-label="Cerrar el menú"><FiX aria-hidden="true" /></button>
         </div>
 
@@ -182,6 +208,11 @@ function Panel({ sesion, acceso, recargarAcceso }) {
       <div className="pn-velo" onClick={() => setMenu(false)} aria-hidden="true" />
 
       <div className="pn-cuerpo">
+        {plegado && (
+          <button type="button" className="pn-abrir-lado" onClick={alternarLado} aria-label="Abrir menú lateral" title="Abrir menú (⌘\)">
+            <FiSidebar aria-hidden="true" /> <span>Menú</span>
+          </button>
+        )}
         <header className="pn-tope">
           <button type="button" className="pn-tope__menu" onClick={() => setMenu(true)} aria-label="Abrir el menú" aria-expanded={menu}>
             <FiMenu aria-hidden="true" />
