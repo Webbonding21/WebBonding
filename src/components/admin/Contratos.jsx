@@ -5,11 +5,11 @@
 // baja el PDF firmado con su constancia y su sello de tiempo. Todo pasa por la función «firmas» (src/lib/firmas.js).
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  FiAlertTriangle, FiArrowDown, FiArrowLeft, FiArrowUp, FiCheck, FiCopy, FiDollarSign, FiDownload, FiEdit2, FiFilePlus, FiFileText, FiPlus,
+  FiAlertTriangle, FiArrowDown, FiArrowLeft, FiArrowUp, FiBell, FiCheck, FiCheckCircle, FiCopy, FiDollarSign, FiDownload, FiEdit2, FiFilePlus, FiFileText, FiPlus,
   FiRefreshCw, FiSend, FiSlash, FiTrash2, FiUpload, FiUserPlus, FiX,
 } from 'react-icons/fi';
 import {
-  anularSobre, bajarArchivo, borrarPago, borrarSobre, cerrarSobre, detalleSobre, enviarSobre, fechaCorta, fechaHora,
+  anularSobre, bajarArchivo, borrarPago, borrarSobre, cerrarSobre, detalleSobre, enviarResumenPagos, enviarSobre, fechaCorta, fechaHora,
   guardarPago, guardarSobre, listarSobres, quitarFacturaPago, recordarFirmante,
 } from '../../lib/firmas';
 import '../../assets/Contratos.css';
@@ -33,16 +33,23 @@ const WB = { nombre: 'WILLIAMS JESÚS BRICEÑO CÉSAR', cedula: 'V-31.491.968', 
 const VACIO = { nombre: '', cedula: '', correo: '', telefono: '', caracter: '' };
 const PAGO_VACIO = {
   id: null, titulo: '', porcentaje: '', monto: '', fecha_vencimiento: '', estado: 'pendiente', pagado_en: '',
-  numero_factura: '', nota: '',
+  numero_factura: '', nota: '', requiere_avance: false, avance_entregado: false, avance_entregado_en: '', recordar_auto: true,
 };
 const PLANTILLA_40_40_20 = () => ([
-  { ...PAGO_VACIO, titulo: '1.º pago · Inicial (40 %)', porcentaje: '40', estado: 'pagado' },
-  { ...PAGO_VACIO, titulo: '2.º pago · Avance (40 %)', porcentaje: '40', estado: 'pendiente' },
-  { ...PAGO_VACIO, titulo: '3.º pago · Entrega final (20 %)', porcentaje: '20', estado: 'pendiente' },
+  { ...PAGO_VACIO, titulo: '1.º pago · Inicial (40 %)', porcentaje: '40', estado: 'pagado', requiere_avance: false },
+  { ...PAGO_VACIO, titulo: '2.º pago · Avance (40 %)', porcentaje: '40', estado: 'pendiente', requiere_avance: true },
+  { ...PAGO_VACIO, titulo: '3.º pago · Entrega final (20 %)', porcentaje: '20', estado: 'pendiente', requiere_avance: true },
 ]);
 const hoyLocal = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+const diasHasta = (ymd) => {
+  if (!ymd) return null;
+  const a = String(ymd).slice(0, 10).split('-').map(Number);
+  const b = hoyLocal().split('-').map(Number);
+  if (a.length !== 3 || a.some(Number.isNaN)) return null;
+  return Math.round((Date.UTC(a[0], a[1] - 1, a[2]) - Date.UTC(b[0], b[1] - 1, b[2])) / 86400000);
 };
 
 export default function Contratos() {
@@ -52,7 +59,7 @@ export default function Contratos() {
   return (
     <div className="ct">
       {aviso && <p className="pn-aviso" role="status"><FiCheck aria-hidden="true" /> {aviso}</p>}
-      {vista.que === 'lista' && <Lista abrir={(id) => { setAviso(''); setVista({ que: 'ver', id }); }} nuevo={() => { setAviso(''); setVista({ que: 'editar', d: null }); }} />}
+      {vista.que === 'lista' && <Lista abrir={(id) => { setAviso(''); setVista({ que: 'ver', id }); }} nuevo={() => { setAviso(''); setVista({ que: 'editar', d: null }); }} avisar={setAviso} />}
       {vista.que === 'ver' && <Detalle id={vista.id} volver={volver} editar={(d) => setVista({ que: 'editar', d })} avisar={setAviso} />}
       {vista.que === 'editar' && (
         <Editor d={vista.d} volver={() => (vista.d ? setVista({ que: 'ver', id: vista.d.sobre.id }) : volver())}
@@ -68,10 +75,11 @@ function Chip({ e, mapa = ESTADOS }) {
 }
 
 // ── La lista ─────────────────────────────────────────────────────────────────────────────────────────────────
-function Lista({ abrir, nuevo }) {
+function Lista({ abrir, nuevo, avisar }) {
   const [sobres, setSobres] = useState(null);
   const [error, setError] = useState('');
   const [cargando, setCargando] = useState(false);
+  const [enviandoResumen, setEnviandoResumen] = useState(false);
   const [filtro, setFiltro] = useState('todos');
   const [buscar, setBuscar] = useState('');
   const cargar = useCallback(async () => {
@@ -80,6 +88,23 @@ function Lista({ abrir, nuevo }) {
     setCargando(false);
   }, []);
   useEffect(() => { cargar(); }, [cargar]);
+
+  const mandarResumen = async () => {
+    setEnviandoResumen(true); setError(''); avisar('');
+    try {
+      const r = await enviarResumenPagos(true);
+      if (r.enviado) {
+        const partes = [
+          r.listos?.length ? `${r.listos.length} listo${r.listos.length === 1 ? '' : 's'} para cobrar` : '',
+          r.falta_avance?.length ? `${r.falta_avance.length} avance${r.falta_avance.length === 1 ? '' : 's'} por entregar` : '',
+        ].filter(Boolean).join(' · ');
+        avisar(`Resumen enviado a ${r.destinatario} (${partes}).`);
+      } else {
+        avisar(r.motivo || 'No hay pagos vencidos ni próximos en los próximos 3 días.');
+      }
+    } catch (e) { setError(e.message); }
+    setEnviandoResumen(false);
+  };
 
   const visibles = useMemo(() => (sobres ?? []).filter((s) => (filtro === 'todos' || s.estado === filtro)
     && (!buscar || `${s.codigo} ${s.titulo} ${s.nombres ?? ''}`.toLowerCase().includes(buscar.toLowerCase()))), [sobres, filtro, buscar]);
@@ -95,6 +120,10 @@ function Lista({ abrir, nuevo }) {
         <div className="pn-cab__acc">
           <button type="button" className="pn-ico" onClick={cargar} aria-label="Actualizar" title="Actualizar" disabled={cargando}>
             <FiRefreshCw aria-hidden="true" className={cargando ? 'ld-girando' : ''} />
+          </button>
+          <button type="button" className="ld-btn" onClick={mandarResumen} disabled={enviandoResumen}
+            title="Envía el resumen de pagos vencidos y próximos únicamente a tu correo (webbonding21@gmail.com)">
+            <FiBell aria-hidden="true" /> {enviandoResumen ? 'Enviando…' : 'Resumen de pagos'}
           </button>
           <button type="button" className="ld-btn ld-btn--primario" onClick={nuevo}><FiPlus aria-hidden="true" /> Nuevo sobre</button>
         </div>
@@ -131,6 +160,9 @@ function Lista({ abrir, nuevo }) {
                       Pagos {s.pagos_pagados ?? 0}/{s.pagos}
                     </span>
                   )}
+                  {s.pagos_vencidos > 0 && <span className="ct-chip is-rojo">{s.pagos_vencidos} vencido{s.pagos_vencidos === 1 ? '' : 's'}</span>}
+                  {s.pagos_proximos > 0 && <span className="ct-chip is-ambar">{s.pagos_proximos} por cobrar</span>}
+                  {s.pagos_falta_avance > 0 && <span className="ct-chip is-ambar">{s.pagos_falta_avance} avance pend.</span>}
                   {s.rechazado && s.estado === 'enviado' && <span className="ct-chip is-rojo">Alguien no aceptó</span>}
                 </span>
                 <span className="ct-lista__fecha">{fechaHora(s.completado_en ?? s.enviado_en ?? s.creado_en)}</span>
@@ -376,7 +408,34 @@ function PagosSobre({ sobre, pagos, hayCorreo, ocupado, hacer, alError }) {
       pagado_en: p.pagado_en ?? '',
       numero_factura: p.numero_factura ?? '',
       nota: p.nota ?? '',
+      requiere_avance: Boolean(p.requiere_avance),
+      avance_entregado: Boolean(p.avance_entregado),
+      avance_entregado_en: p.avance_entregado_en ?? '',
+      recordar_auto: p.recordar_auto !== false,
     } : { ...PAGO_VACIO, pago_id: null });
+  };
+
+  const alternarAvance = (p) => {
+    const entregado = !p.avance_entregado;
+    const msg = entregado
+      ? 'Avance marcado como entregado. Esta cuota ya queda habilitada para cobro y recordatorio.'
+      : 'Se quitó la marca de avance entregado.';
+    hacer(`av-${p.id}`, () => guardarPago({
+      sobre_id: sobre.id,
+      pago_id: p.id,
+      avance_entregado: entregado,
+      avance_entregado_en: entregado ? hoyLocal() : null,
+    }), msg);
+  };
+
+  const marcarPagadoRapido = (p) => {
+    if (!window.confirm(`¿Marcar «${p.titulo}»${p.monto ? ` (${p.monto})` : ''} como pagado hoy?`)) return;
+    hacer(`pag-${p.id}`, () => guardarPago({
+      sobre_id: sobre.id,
+      pago_id: p.id,
+      estado: 'pagado',
+      pagado_en: hoyLocal(),
+    }), 'Pago marcado como pagado.');
   };
 
   const guardarDatosPago = async (e) => {
@@ -423,8 +482,11 @@ function PagosSobre({ sobre, pagos, hayCorreo, ocupado, hacer, alError }) {
           {pagos.map((p, idx) => {
             const abiertoSubir = subiendo?.pagoId === p.id;
             const abiertoEditar = editando?.pago_id === p.id;
+            const dias = p.estado === 'pendiente' ? diasHasta(p.fecha_vencimiento) : null;
+            const listoParaCobrar = !p.requiere_avance || p.avance_entregado;
+            const vencido = p.estado === 'pendiente' && listoParaCobrar && dias !== null && dias < 0;
             return (
-              <li key={p.id} className={`ct-pago${p.estado === 'pagado' && p.tiene_factura ? ' is-listo' : ''}`}>
+              <li key={p.id} className={`ct-pago${p.estado === 'pagado' && p.tiene_factura ? ' is-listo' : ''}${vencido ? ' is-vencido' : ''}`}>
                 <div className="ct-pago__cab">
                   <span className="ct-pago__num">{idx + 1}</span>
                   <div className="ct-pago__info">
@@ -433,6 +495,17 @@ function PagosSobre({ sobre, pagos, hayCorreo, ocupado, hacer, alError }) {
                       {p.porcentaje !== null && p.porcentaje !== undefined && <span className="ct-chip is-gris">{p.porcentaje} %</span>}
                       {p.monto && <span className="ct-pago__monto">{p.monto}</span>}
                       <Chip e={p.estado} mapa={ESTADO_PAGO} />
+                      {vencido && <span className="ct-chip is-rojo">Vencido ({Math.abs(dias)} d)</span>}
+                      {p.estado === 'pendiente' && listoParaCobrar && dias === 0 && <span className="ct-chip is-ambar">Vence hoy</span>}
+                      {p.estado === 'pendiente' && listoParaCobrar && dias !== null && dias > 0 && dias <= 3 && (
+                        <span className="ct-chip is-ambar">En {dias} {dias === 1 ? 'día' : 'días'}</span>
+                      )}
+                      {p.requiere_avance && (
+                        p.avance_entregado
+                          ? <span className="ct-chip is-verde">Avance entregado{p.avance_entregado_en ? ` · ${fechaCorta(p.avance_entregado_en)}` : ''}</span>
+                          : <span className={`ct-chip is-${dias !== null && dias <= 3 ? 'ambar' : 'gris'}`}>Falta entregar avance</span>
+                      )}
+                      {p.estado === 'pendiente' && p.recordar_auto === false && <span className="ct-chip is-gris">Sin recordatorio</span>}
                     </div>
                     <p className="ct-pago__meta">
                       {[
@@ -442,6 +515,20 @@ function PagosSobre({ sobre, pagos, hayCorreo, ocupado, hacer, alError }) {
                       ].filter(Boolean).join(' · ') || 'Sin fecha definida'}
                     </p>
                     {p.nota && <p className="ct-pago__nota">{p.nota}</p>}
+                    {puedeEditar && p.estado === 'pendiente' && (
+                      <div className="ct-pago__rapidas">
+                        {p.requiere_avance && (
+                          <button type="button" className={`ld-btn${!p.avance_entregado ? ' ld-btn--primario' : ''}`}
+                            disabled={Boolean(ocupado)} onClick={() => alternarAvance(p)}>
+                            <FiCheckCircle aria-hidden="true" />{' '}
+                            {ocupado === `av-${p.id}` ? 'Guardando…' : p.avance_entregado ? 'Quitar marca de avance' : 'Marcar avance entregado'}
+                          </button>
+                        )}
+                        <button type="button" className="ld-btn" disabled={Boolean(ocupado)} onClick={() => marcarPagadoRapido(p)}>
+                          <FiCheck aria-hidden="true" /> {ocupado === `pag-${p.id}` ? 'Guardando…' : 'Marcar pagado'}
+                        </button>
+                      </div>
+                    )}
                   </div>
                   {puedeEditar && (
                     <div className="ct-pago__acc">
@@ -609,6 +696,33 @@ function FormPago({ valor, cambiar, ocupado, alGuardar, alCancelar }) {
           <input className="ld-campo" maxLength={400} value={valor.nota} placeholder="Referencia, tasa BCV o detalle del pago"
             onChange={(e) => set('nota', e.target.value)} />
         </label>
+        <label className="ct-switch ct-campo--ancho">
+          <input type="checkbox" checked={Boolean(valor.requiere_avance)}
+            onChange={(e) => set('requiere_avance', e.target.checked)} />
+          <span><b>Condicionado a entregar avance</b><i>No sale como «listo para cobrar» hasta que marques el avance entregado.</i></span>
+        </label>
+        {valor.requiere_avance && (
+          <>
+            <label className="ct-switch">
+              <input type="checkbox" checked={Boolean(valor.avance_entregado)}
+                onChange={(e) => {
+                  const ok = e.target.checked;
+                  cambiar((x) => ({ ...x, avance_entregado: ok, avance_entregado_en: ok ? (x.avance_entregado_en || hoyLocal()) : '' }));
+                }} />
+              <span><b>Avance ya entregado</b><i>Habilita el cobro y recordatorio.</i></span>
+            </label>
+            <label className="ct-campo">
+              <span>Fecha del avance entregado</span>
+              <input className="ld-campo" type="date" value={valor.avance_entregado_en ?? ''} disabled={!valor.avance_entregado}
+                onChange={(e) => set('avance_entregado_en', e.target.value)} />
+            </label>
+          </>
+        )}
+        <label className="ct-switch ct-campo--ancho">
+          <input type="checkbox" checked={valor.recordar_auto !== false}
+            onChange={(e) => set('recordar_auto', e.target.checked)} />
+          <span><b>Recordatorio automático a mi correo</b><i>Incluye esta cuota en el aviso diario interno a webbonding21@gmail.com (nunca se envía al cliente).</i></span>
+        </label>
       </div>
       <div className="ct-pago__form-pie">
         <button type="button" className="ld-btn" onClick={alCancelar} disabled={ocupado}>Cancelar</button>
@@ -632,6 +746,8 @@ function Editor({ d, volver, listo }) {
     id: p.id, titulo: p.titulo ?? '', porcentaje: p.porcentaje ?? '', monto: p.monto ?? '',
     fecha_vencimiento: p.fecha_vencimiento ?? '', estado: p.estado ?? 'pendiente', pagado_en: p.pagado_en ?? '',
     numero_factura: p.numero_factura ?? '', nota: p.nota ?? '',
+    requiere_avance: Boolean(p.requiere_avance), avance_entregado: Boolean(p.avance_entregado),
+    avance_entregado_en: p.avance_entregado_en ?? '', recordar_auto: p.recordar_auto !== false,
   })) ?? []);
   const [existentes, setExistentes] = useState(d?.documentos ?? []);
   const [quitar, setQuitar] = useState([]);
@@ -774,6 +890,14 @@ function Editor({ d, volver, listo }) {
                     <input className="ld-campo" value={p.numero_factura} maxLength={60} placeholder="Factura N.º 000012" onChange={(e) => cambiarP(i, 'numero_factura', e.target.value)} /></label>
                   <label className="ct-campo ct-campo--ancho"><span>Nota <em>(opcional)</em></span>
                     <input className="ld-campo" value={p.nota} maxLength={400} placeholder="Quincenal · pago móvil / transferencia" onChange={(e) => cambiarP(i, 'nota', e.target.value)} /></label>
+                  <label className="ct-switch">
+                    <input type="checkbox" checked={Boolean(p.requiere_avance)} onChange={(e) => cambiarP(i, 'requiere_avance', e.target.checked)} />
+                    <span><b>Requiere avance entregado</b><i>No se cobra hasta marcar el avance.</i></span>
+                  </label>
+                  <label className="ct-switch">
+                    <input type="checkbox" checked={p.recordar_auto !== false} onChange={(e) => cambiarP(i, 'recordar_auto', e.target.checked)} />
+                    <span><b>Recordatorio automático</b><i>Aviso interno a webbonding21@gmail.com.</i></span>
+                  </label>
                 </div>
                 <button type="button" className="pn-ico pn-ico--quitar" aria-label="Quitar pago" title="Quitar"
                   onClick={() => setPagos((l) => l.filter((_, j) => j !== i))}><FiTrash2 aria-hidden="true" /></button>

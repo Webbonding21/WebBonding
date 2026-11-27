@@ -1,7 +1,7 @@
 // Los avisos a los firmantes: correo (Resend o Brevo, según la clave que esté cargada) y WhatsApp (Cloud API de Meta, con
 // una plantilla de autenticación aprobada). Cada correo que llega queda en el buzón del firmante, fuera de Web Bonding:
 // es la copia que nadie de aquí puede cambiar. En pruebas locales (FIRMAS_LOCAL_DIR) los correos se escriben en disco.
-import { env, base64, enlaceVerificar } from './entorno.ts';
+import { env, base64, enlaceVerificar, SITIO } from './entorno.ts';
 
 type Adjunto = { nombre: string; bytes: Uint8Array; tipo?: string };
 type Correo = { para: string; nombre?: string; asunto: string; html: string; texto: string; adjuntos?: Adjunto[] };
@@ -84,7 +84,8 @@ export async function enviarWhatsApp(telefono: string, codigo: string) {
 // ── Las plantillas ───────────────────────────────────────────────────────────────────────────────────────────
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 
-function marco(titulo: string, cuerpo: string, boton?: { texto: string; url: string }) {
+function marco(titulo: string, cuerpo: string, boton?: { texto: string; url: string }, pie?: string) {
+  const pieFinal = pie ?? 'Este enlace es personal: no lo reenvíes. Si no esperabas este correo, respóndelo y lo revisamos.';
   return `<!doctype html><html lang="es"><body style="margin:0;background:#F3EFE6;font-family:Arial,Helvetica,sans-serif;color:#0E0E11">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F3EFE6;padding:24px 12px"><tr><td align="center">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:14px;overflow:hidden">
@@ -95,7 +96,7 @@ ${boton ? `<p style="margin:26px 0 8px"><a href="${esc(boton.url)}" style="displ
 <p style="margin:0 0 6px;font-size:12px;color:#6b6b73;word-break:break-all">Si el botón no abre, copia este enlace: ${esc(boton.url)}</p>` : ''}
 </td></tr>
 <tr><td style="padding:18px 24px 24px;font-size:12px;line-height:1.5;color:#6b6b73;border-top:1px solid #eee">
-Web Bonding, C.A. · RIF J-50804362-6 · 0422-057-9731<br>Este enlace es personal: no lo reenvíes. Si no esperabas este correo, respóndelo y lo revisamos.</td></tr>
+Web Bonding, C.A. · RIF J-50804362-6 · 0422-057-9731<br>${pieFinal}</td></tr>
 </table></td></tr></table></body></html>`;
 }
 
@@ -194,4 +195,105 @@ export function correoFactura(
 
 export function correoAlEquipo(asunto: string, texto: string) {
   return { para: RESPONDER_A(), asunto, html: marco(esc(asunto), `<p>${esc(texto).replace(/\n/g, '<br>')}</p>`), texto };
+}
+
+export type ItemResumenPago = {
+  codigo: string;
+  sobre_titulo: string;
+  pago_titulo: string;
+  monto: string | null;
+  fecha_vencimiento: string;
+  dias: number;
+  requiere_avance: boolean;
+  avance_entregado: boolean;
+  avance_entregado_en: string | null;
+  nota: string | null;
+};
+
+function fechaDMY(ymd: string | null | undefined) {
+  const m = String(ymd ?? '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : String(ymd ?? '');
+}
+
+function etiquetaDias(dias: number) {
+  if (dias < 0) return `Vencido hace ${Math.abs(dias)} ${Math.abs(dias) === 1 ? 'día' : 'días'}`;
+  if (dias === 0) return 'Vence hoy';
+  if (dias === 1) return 'Mañana';
+  return `En ${dias} días`;
+}
+
+export function correoResumenPagos(listos: ItemResumenPago[], faltaAvance: ItemResumenPago[], hoyIso: string) {
+  const destino = RESPONDER_A();
+  const vencidos = listos.filter((x) => x.dias < 0).length;
+  const partesAsunto = [
+    listos.length ? `${listos.length} por cobrar${vencidos ? ` (${vencidos} vencido${vencidos === 1 ? '' : 's'})` : ''}` : '',
+    faltaAvance.length ? `${faltaAvance.length} avance${faltaAvance.length === 1 ? '' : 's'} por entregar` : '',
+  ].filter(Boolean).join(' · ');
+  const asunto = `Pagos de contratos (${fechaDMY(hoyIso)}): ${partesAsunto || 'al día'}`;
+
+  const tarjeta = (x: ItemResumenPago, esFaltaAvance: boolean) => {
+    const bg = esFaltaAvance ? '#FFFBEB' : (x.dias < 0 ? '#FEF2F2' : '#F4F5FF');
+    const bd = esFaltaAvance ? '#F59E0B' : (x.dias < 0 ? '#DC2626' : '#2E37FF');
+    const chipBg = esFaltaAvance ? '#FEF3C7' : (x.dias < 0 ? '#FEE2E2' : '#E0E7FF');
+    const chipCol = esFaltaAvance ? '#92400E' : (x.dias < 0 ? '#991B1B' : '#1E3A8A');
+    const badge = esFaltaAvance ? `Fecha estimada · ${etiquetaDias(x.dias)}` : etiquetaDias(x.dias);
+    const extraAvance = x.requiere_avance
+      ? (x.avance_entregado
+        ? `<div style="margin-top:4px;font-size:12px;color:#15803D"><b>Avance entregado</b>${x.avance_entregado_en ? ` el ${esc(fechaDMY(x.avance_entregado_en))}` : ''} · listo para cobrar</div>`
+        : `<div style="margin-top:4px;font-size:12px;color:#92400E"><b>Sin avance marcado aún</b> · entrega el avance y márcalo en el panel para habilitar el cobro.</div>`)
+      : '';
+    return `<div style="border-left:4px solid ${bd};background:${bg};border-radius:8px;padding:12px 14px;margin:0 0 10px">
+      <div style="margin-bottom:4px">
+        <span style="display:inline-block;background:${chipBg};color:${chipCol};font-size:11px;font-weight:bold;padding:2px 8px;border-radius:99px">${esc(badge)}</span>
+        <span style="font-size:12px;color:#555;margin-left:6px;font-family:monospace">${esc(x.codigo)}</span>
+      </div>
+      <div style="font-size:15px;font-weight:bold;color:#0E0E11">${esc(x.sobre_titulo)}</div>
+      <div style="font-size:14px;color:#2b2b30;margin-top:2px">${esc(x.pago_titulo)}${x.monto ? ` · <b>${esc(x.monto)}</b>` : ''}</div>
+      <div style="font-size:12px;color:#555;margin-top:3px">Fecha prevista: <b>${esc(fechaDMY(x.fecha_vencimiento))}</b></div>
+      ${extraAvance}
+      ${x.nota ? `<div style="font-size:12px;color:#555;margin-top:4px">${esc(x.nota)}</div>` : ''}
+    </div>`;
+  };
+
+  const bloquesHtml: string[] = [
+    `<p style="margin-top:0">Resumen interno de cobros de contratos al <b>${esc(fechaDMY(hoyIso))}</b>. Este aviso solo te llega a ti (no se envía a clientes).</p>`,
+  ];
+  if (listos.length) {
+    bloquesHtml.push(`<h2 style="font-size:16px;margin:18px 0 10px;color:#0E0E11">Listos para cobrar (${listos.length})</h2>`);
+    bloquesHtml.push(...listos.map((x) => tarjeta(x, false)));
+  }
+  if (faltaAvance.length) {
+    bloquesHtml.push(`<h2 style="font-size:16px;margin:18px 0 10px;color:#92400E">Avances por entregar antes de cobrar (${faltaAvance.length})</h2>`);
+    bloquesHtml.push(...faltaAvance.map((x) => tarjeta(x, true)));
+  }
+
+  const lineasTxt: string[] = [`Resumen interno de pagos de contratos (${fechaDMY(hoyIso)}) — solo para Web Bonding:`, ''];
+  if (listos.length) {
+    lineasTxt.push(`LISTOS PARA COBRAR (${listos.length}):`);
+    for (const x of listos) {
+      lineasTxt.push(`- [${etiquetaDias(x.dias)}] ${x.codigo} · ${x.sobre_titulo} — ${x.pago_titulo} (${x.monto ?? 'sin monto'}) · Fecha: ${fechaDMY(x.fecha_vencimiento)}`);
+    }
+    lineasTxt.push('');
+  }
+  if (faltaAvance.length) {
+    lineasTxt.push(`AVANCES POR ENTREGAR ANTES DE COBRAR (${faltaAvance.length}):`);
+    for (const x of faltaAvance) {
+      lineasTxt.push(`- [${etiquetaDias(x.dias)}] ${x.codigo} · ${x.sobre_titulo} — ${x.pago_titulo} (${x.monto ?? 'sin monto'}) · Fecha estimada: ${fechaDMY(x.fecha_vencimiento)} (marcar avance entregado en el panel)`);
+    }
+    lineasTxt.push('');
+  }
+  const panelUrl = `${SITIO()}/admin/contratos`;
+  lineasTxt.push(`Panel de contratos: ${panelUrl}`);
+
+  return {
+    para: destino,
+    asunto,
+    html: marco(
+      'Recordatorio de pagos de contratos',
+      bloquesHtml.join('\n'),
+      { texto: 'Abrir panel de contratos', url: panelUrl },
+      'Recordatorio interno automático de Web Bonding, C.A. Solo se envía al equipo y nunca a clientes.',
+    ),
+    texto: lineasTxt.join('\n'),
+  };
 }

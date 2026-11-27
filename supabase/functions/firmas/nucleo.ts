@@ -34,7 +34,7 @@ class Fallo extends Error {
 
 const CORS = {
   'access-control-allow-origin': '*',
-  'access-control-allow-headers': 'authorization, apikey, content-type, x-client-info',
+  'access-control-allow-headers': 'authorization, apikey, content-type, x-client-info, x-cron-secret',
   'access-control-allow-methods': 'GET, POST, OPTIONS',
   'access-control-expose-headers': 'content-disposition',
 };
@@ -73,10 +73,19 @@ export async function manejar(req: Request): Promise<Response> {
     const publicas: Record<string, (c: Fila, x: Ctx) => Promise<unknown>> = { ver, codigo, firmar, rechazar, verificar };
     if (publicas[accion]) return json(await publicas[accion](cuerpo, ctx));
 
+    if (accion === 'cron_recordatorios_pagos') {
+      verificarCron(req);
+      return json(await ejecutarRecordatoriosPagos({
+        forzar: cuerpo.forzar === true,
+        soloConsultar: cuerpo.solo_consultar === true,
+      }));
+    }
+
     const admin = await quienAdmin(req);
     const privadas: Record<string, (c: Fila, x: Ctx & { admin: Fila }, f: FormData | null) => Promise<unknown>> = {
       listar, detalle, guardar, borrar, enviar, recordar, anular, cerrar: cerrarAdmin,
       guardar_pago: guardarPago, quitar_factura: quitarFactura, borrar_pago: borrarPago,
+      resumen_pagos: resumenPagosAdmin,
     };
     if (accion === 'archivo') return await archivo(cuerpo, admin);
     if (privadas[accion]) return json(await privadas[accion](cuerpo, { ...ctx, admin }, formulario));
@@ -96,6 +105,16 @@ export async function manejar(req: Request): Promise<Response> {
 }
 
 // ── Quién es del equipo ──────────────────────────────────────────────────────────────────────────────────────
+function verificarCron(req: Request) {
+  const cronSecret = env('FIRMAS_CRON_SECRET');
+  const hdrSecret = req.headers.get('x-cron-secret') ?? '';
+  if (cronSecret && hdrSecret && hdrSecret === cronSecret) return;
+  const sr = env('SUPABASE_SERVICE_ROLE_KEY');
+  const bearer = (req.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '');
+  if (sr && bearer && bearer === sr) return;
+  throw new Fallo(401, 'No autorizado para ejecutar recordatorios.');
+}
+
 async function quienAdmin(req: Request): Promise<Fila> {
   const jwt = (req.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '');
   if (!jwt) throw new Fallo(401, 'Entra con tu usuario del equipo.');
@@ -141,7 +160,11 @@ export function describir(e: Fila, nombres: Record<string, string>) {
     pago_factura: `Cargó factura fiscal firmada en «${d.titulo ?? 'un pago'}»${d.numero_factura ? ` (${d.numero_factura})` : ''}${d.nombre ? ` · ${d.nombre}` : ''}`,
     pago_actualizado: d.eliminado
       ? `Quitó el pago «${d.titulo ?? 'un pago'}» del plan`
-      : `Actualizó «${d.titulo ?? 'un pago'}» (${d.estado === 'pagado' ? 'pagado' : 'pendiente'}${d.numero_factura ? ` · ${d.numero_factura}` : ''})`,
+      : d.avance_marcado === true
+        ? `Marcó avance entregado en «${d.titulo ?? 'un pago'}»${d.avance_entregado_en ? ` (${d.avance_entregado_en})` : ''}`
+        : d.avance_marcado === false
+          ? `Quitó marca de avance entregado en «${d.titulo ?? 'un pago'}»`
+          : `Actualizó «${d.titulo ?? 'un pago'}» (${d.estado === 'pagado' ? 'pagado' : 'pendiente'}${d.numero_factura ? ` · ${d.numero_factura}` : ''})`,
     pago_factura_quitada: `Quitó la factura PDF de «${d.titulo ?? 'un pago'}»`,
   };
   return { texto: textos[e.tipo] ?? e.tipo, quien };
@@ -183,6 +206,21 @@ function hoyVE(): string {
   return `${g('year')}-${g('month')}-${g('day')}`;
 }
 
+function fechaVE(iso: unknown): string | null {
+  if (!iso) return null;
+  const d = new Date(iso as string | Date);
+  if (Number.isNaN(d.getTime())) return null;
+  const p = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Caracas', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(d);
+  const g = (t: string) => p.find((x) => x.type === t)?.value ?? '';
+  return `${g('year')}-${g('month')}-${g('day')}`;
+}
+
+function diferenciaDias(fechaYmd: string, hoyYmd: string): number {
+  const a = fechaYmd.split('-').map(Number);
+  const b = hoyYmd.split('-').map(Number);
+  return Math.round((Date.UTC(a[0], a[1] - 1, a[2]) - Date.UTC(b[0], b[1] - 1, b[2])) / 86400000);
+}
+
 function pagoAdmin(p: Fila) {
   return {
     id: p.id, orden: p.orden, titulo: p.titulo,
@@ -190,6 +228,11 @@ function pagoAdmin(p: Fila) {
     monto: p.monto ?? null, fecha_vencimiento: soloFecha(p.fecha_vencimiento),
     estado: p.estado, pagado_en: soloFecha(p.pagado_en),
     numero_factura: p.numero_factura ?? null, nota: p.nota ?? null,
+    requiere_avance: Boolean(p.requiere_avance),
+    avance_entregado: Boolean(p.avance_entregado),
+    avance_entregado_en: soloFecha(p.avance_entregado_en),
+    recordar_auto: p.recordar_auto !== false,
+    ultimo_recordatorio_en: p.ultimo_recordatorio_en ?? null,
     tiene_factura: Boolean(p.factura_ruta), factura_nombre: p.factura_nombre ?? null,
     factura_sha256: p.factura_sha256 ?? null, factura_bytes: p.factura_bytes ?? null,
     factura_paginas: p.factura_paginas ?? null, factura_subida_en: p.factura_subida_en ?? null,
@@ -468,6 +511,7 @@ async function sobreAdmin(id: string) {
 }
 
 async function listar() {
+  const hoy = hoyVE();
   return await db()`
     select s.id, s.codigo, s.titulo, s.estado, s.creado_en, s.enviado_en, s.completado_en, s.en_orden,
       (select count(*)::int from web_bonding.firma_documentos d where d.sobre_id = s.id) as documentos,
@@ -476,6 +520,15 @@ async function listar() {
       (select count(*)::int from web_bonding.firma_pagos p where p.sobre_id = s.id) as pagos,
       (select count(*)::int from web_bonding.firma_pagos p where p.sobre_id = s.id and p.estado = 'pagado') as pagos_pagados,
       (select count(*)::int from web_bonding.firma_pagos p where p.sobre_id = s.id and p.factura_ruta is not null) as pagos_facturas,
+      (select count(*)::int from web_bonding.firma_pagos p where p.sobre_id = s.id and p.estado = 'pendiente'
+        and p.fecha_vencimiento is not null and p.fecha_vencimiento < ${hoy}::date
+        and (not p.requiere_avance or p.avance_entregado)) as pagos_vencidos,
+      (select count(*)::int from web_bonding.firma_pagos p where p.sobre_id = s.id and p.estado = 'pendiente'
+        and p.fecha_vencimiento is not null and p.fecha_vencimiento between ${hoy}::date and (${hoy}::date + 3)
+        and (not p.requiere_avance or p.avance_entregado)) as pagos_proximos,
+      (select count(*)::int from web_bonding.firma_pagos p where p.sobre_id = s.id and p.estado = 'pendiente'
+        and p.requiere_avance and not p.avance_entregado
+        and p.fecha_vencimiento is not null and p.fecha_vencimiento <= (${hoy}::date + 3)) as pagos_falta_avance,
       (select string_agg(f.nombre, ', ' order by f.orden) from web_bonding.firma_firmantes f where f.sobre_id = s.id) as nombres,
       exists (select 1 from web_bonding.firma_firmantes f where f.sobre_id = s.id and f.estado = 'rechazado') as rechazado
     from web_bonding.firma_sobres s order by s.creado_en desc`;
@@ -535,6 +588,10 @@ function limpiarUnPago(p: Fila, i: number) {
   const fechaVenc = soloFecha(p.fecha_vencimiento);
   const estado = p.estado === 'pagado' ? 'pagado' : 'pendiente';
   const pagadoEn = soloFecha(p.pagado_en);
+  const requiereAvance = Boolean(p.requiere_avance);
+  const avanceEntregado = Boolean(p.avance_entregado);
+  const avanceEntregadoEn = avanceEntregado ? (soloFecha(p.avance_entregado_en) ?? hoyVE()) : null;
+  const recordarAuto = p.recordar_auto !== false;
   return {
     id: UUID.test(String(p.id ?? '')) ? String(p.id) : null,
     orden: i,
@@ -546,6 +603,10 @@ function limpiarUnPago(p: Fila, i: number) {
     pagado_en: pagadoEn,
     numero_factura: String(p.numero_factura ?? '').trim().slice(0, 60) || null,
     nota: String(p.nota ?? '').trim().slice(0, 400) || null,
+    requiere_avance: requiereAvance,
+    avance_entregado: avanceEntregado,
+    avance_entregado_en: avanceEntregadoEn,
+    recordar_auto: recordarAuto,
   };
 }
 
@@ -626,11 +687,18 @@ async function guardar(c: Fila, ctx: CtxAdmin, form: FormData | null) {
             conservar.add(p.id);
             await tx`update web_bonding.firma_pagos set orden = ${p.orden}, titulo = ${p.titulo}, porcentaje = ${p.porcentaje},
                 monto = ${p.monto}, fecha_vencimiento = ${p.fecha_vencimiento}, estado = ${p.estado}, pagado_en = ${p.pagado_en},
-                numero_factura = ${p.numero_factura}, nota = ${p.nota}
+                numero_factura = ${p.numero_factura}, nota = ${p.nota},
+                requiere_avance = ${p.requiere_avance}, avance_entregado = ${p.avance_entregado},
+                avance_entregado_en = ${p.avance_entregado_en}, recordar_auto = ${p.recordar_auto}
               where id = ${p.id} and sobre_id = ${id}`;
           } else {
-            await tx`insert into web_bonding.firma_pagos (sobre_id, orden, titulo, porcentaje, monto, fecha_vencimiento, estado, pagado_en, numero_factura, nota)
-              values (${id}, ${p.orden}, ${p.titulo}, ${p.porcentaje}, ${p.monto}, ${p.fecha_vencimiento}, ${p.estado}, ${p.pagado_en}, ${p.numero_factura}, ${p.nota})`;
+            await tx`insert into web_bonding.firma_pagos (
+                sobre_id, orden, titulo, porcentaje, monto, fecha_vencimiento, estado, pagado_en, numero_factura, nota,
+                requiere_avance, avance_entregado, avance_entregado_en, recordar_auto
+              ) values (
+                ${id}, ${p.orden}, ${p.titulo}, ${p.porcentaje}, ${p.monto}, ${p.fecha_vencimiento}, ${p.estado}, ${p.pagado_en},
+                ${p.numero_factura}, ${p.nota}, ${p.requiere_avance}, ${p.avance_entregado}, ${p.avance_entregado_en}, ${p.recordar_auto}
+              )`;
           }
         }
         for (const ex of existentes) {
@@ -664,7 +732,7 @@ async function guardarPago(c: Fila, ctx: CtxAdmin, form: FormData | null) {
   const archivoSubido = (form?.getAll('archivo') ?? []).find((a) => typeof a !== 'string') as File | undefined;
   const pdf = archivoSubido ? await validarPdf(archivoSubido, typeof c.factura_nombre === 'string' ? c.factura_nombre : undefined) : null;
 
-  // si solo viene un archivo para un pago existente, conserva título/monto/porcentaje del pago
+  // si solo viene un archivo o un cambio de avance para un pago existente, conserva el resto del pago
   const combinado: Fila = previo ? {
     titulo: c.titulo ?? previo.titulo,
     porcentaje: c.porcentaje !== undefined ? c.porcentaje : previo.porcentaje,
@@ -674,6 +742,10 @@ async function guardarPago(c: Fila, ctx: CtxAdmin, form: FormData | null) {
     pagado_en: c.pagado_en !== undefined ? c.pagado_en : (pdf ? (previo.pagado_en ?? hoyVE()) : previo.pagado_en),
     numero_factura: c.numero_factura !== undefined ? c.numero_factura : previo.numero_factura,
     nota: c.nota !== undefined ? c.nota : previo.nota,
+    requiere_avance: c.requiere_avance !== undefined ? c.requiere_avance : previo.requiere_avance,
+    avance_entregado: c.avance_entregado !== undefined ? c.avance_entregado : previo.avance_entregado,
+    avance_entregado_en: c.avance_entregado_en !== undefined ? c.avance_entregado_en : previo.avance_entregado_en,
+    recordar_auto: c.recordar_auto !== undefined ? c.recordar_auto : previo.recordar_auto,
   } : {
     ...c,
     estado: c.estado ?? (pdf ? 'pagado' : 'pendiente'),
@@ -681,6 +753,13 @@ async function guardarPago(c: Fila, ctx: CtxAdmin, form: FormData | null) {
   };
 
   const limpio = limpiarUnPago(combinado, previo?.orden ?? 0);
+  // Si se acaba de marcar «avance entregado» en un pago por hito sin fecha fija, toma hoy como fecha de cobro prevista
+  if (previo && !previo.avance_entregado && limpio.avance_entregado && !limpio.fecha_vencimiento && c.fecha_vencimiento === undefined) {
+    limpio.fecha_vencimiento = limpio.avance_entregado_en ?? hoyVE();
+  }
+  const cambioAvance = previo && Boolean(previo.avance_entregado) !== limpio.avance_entregado
+    ? limpio.avance_entregado
+    : undefined;
   const idDestino = previo?.id ?? crypto.randomUUID();
   const nuevaRuta = pdf ? `${s.id}/pagos/${idDestino}/${crypto.randomUUID()}.pdf` : null;
   if (pdf && nuevaRuta) await almacen.guardar(nuevaRuta, pdf.datos);
@@ -693,6 +772,8 @@ async function guardarPago(c: Fila, ctx: CtxAdmin, form: FormData | null) {
             titulo = ${limpio.titulo}, porcentaje = ${limpio.porcentaje}, monto = ${limpio.monto},
             fecha_vencimiento = ${limpio.fecha_vencimiento}, estado = ${limpio.estado}, pagado_en = ${limpio.pagado_en},
             numero_factura = ${limpio.numero_factura}, nota = ${limpio.nota},
+            requiere_avance = ${limpio.requiere_avance}, avance_entregado = ${limpio.avance_entregado},
+            avance_entregado_en = ${limpio.avance_entregado_en}, recordar_auto = ${limpio.recordar_auto},
             factura_nombre = ${pdf ? pdf.nombre : previo.factura_nombre},
             factura_ruta = ${nuevaRuta ?? previo.factura_ruta},
             factura_sha256 = ${pdf ? pdf.sha256 : previo.factura_sha256},
@@ -704,10 +785,12 @@ async function guardarPago(c: Fila, ctx: CtxAdmin, form: FormData | null) {
         const [{ max }] = await tx`select coalesce(max(orden), -1)::int as max from web_bonding.firma_pagos where sobre_id = ${s.id}`;
         await tx`insert into web_bonding.firma_pagos (
             id, sobre_id, orden, titulo, porcentaje, monto, fecha_vencimiento, estado, pagado_en, numero_factura, nota,
+            requiere_avance, avance_entregado, avance_entregado_en, recordar_auto,
             factura_nombre, factura_ruta, factura_sha256, factura_bytes, factura_paginas, factura_subida_en
           ) values (
             ${idDestino}, ${s.id}, ${max + 1}, ${limpio.titulo}, ${limpio.porcentaje}, ${limpio.monto},
             ${limpio.fecha_vencimiento}, ${limpio.estado}, ${limpio.pagado_en}, ${limpio.numero_factura}, ${limpio.nota},
+            ${limpio.requiere_avance}, ${limpio.avance_entregado}, ${limpio.avance_entregado_en}, ${limpio.recordar_auto},
             ${pdf?.nombre ?? null}, ${nuevaRuta}, ${pdf?.sha256 ?? null}, ${pdf?.bytes ?? null}, ${pdf?.paginas ?? null},
             ${pdf ? new Date() : null}
           )`;
@@ -723,6 +806,7 @@ async function guardarPago(c: Fila, ctx: CtxAdmin, form: FormData | null) {
           await registrar(tx, s.id, null, 'pago_actualizado', {
             usuario: ctx.admin.correo, pago_id: idDestino, titulo: limpio.titulo, estado: limpio.estado,
             pagado_en: limpio.pagado_en, numero_factura: limpio.numero_factura,
+            ...(cambioAvance !== undefined ? { avance_marcado: cambioAvance, avance_entregado_en: limpio.avance_entregado_en } : {}),
           }, ctx);
         }
       }
@@ -892,4 +976,103 @@ async function archivo(c: Fila, _admin: Fila) {
   const [d] = await db()`select * from web_bonding.firma_documentos where id = ${UUID.test(c.cual) ? c.cual : null} and sobre_id = ${s.id}`;
   if (!d) throw new Fallo(404, 'Ese documento no está en el sobre.');
   return archivoPdf(await almacen.leer(d.ruta), limpio(`${d.nombre}.pdf`), 'application/pdf', true);
+}
+
+// ── Recordatorios automáticos de pagos (solo al correo interno de Web Bonding, nunca a clientes) ─────────────
+async function ejecutarRecordatoriosPagos(opts: { forzar?: boolean; soloConsultar?: boolean; ventanaDias?: number } = {}) {
+  const hoy = hoyVE();
+  const ventana = opts.ventanaDias ?? 3;
+  const filas = await db()`
+    select p.id, p.titulo as pago_titulo, p.monto, p.fecha_vencimiento, p.requiere_avance, p.avance_entregado,
+           p.avance_entregado_en, p.nota, p.ultimo_recordatorio_en,
+           s.codigo, s.titulo as sobre_titulo, s.estado as sobre_estado
+    from web_bonding.firma_pagos p
+    join web_bonding.firma_sobres s on s.id = p.sobre_id
+    where s.estado in ('enviado', 'completado')
+      and p.estado = 'pendiente'
+      and p.recordar_auto = true
+      and p.fecha_vencimiento is not null
+    order by p.fecha_vencimiento asc, s.codigo asc, p.orden asc`;
+
+  const listos: avisos.ItemResumenPago[] = [];
+  const faltaAvance: avisos.ItemResumenPago[] = [];
+  const idsIncluidos: string[] = [];
+  let hayAlgunoSinAvisarHoy = false;
+
+  for (const r of filas) {
+    const fv = soloFecha(r.fecha_vencimiento);
+    if (!fv) continue;
+    const dias = diferenciaDias(fv, hoy);
+    if (dias > ventana) continue;
+
+    const item: avisos.ItemResumenPago = {
+      codigo: r.codigo,
+      sobre_titulo: r.sobre_titulo,
+      pago_titulo: r.pago_titulo,
+      monto: r.monto ?? null,
+      fecha_vencimiento: fv,
+      dias,
+      requiere_avance: Boolean(r.requiere_avance),
+      avance_entregado: Boolean(r.avance_entregado),
+      avance_entregado_en: soloFecha(r.avance_entregado_en),
+      nota: r.nota ?? null,
+    };
+    if (!item.requiere_avance || item.avance_entregado) listos.push(item);
+    else faltaAvance.push(item);
+
+    idsIncluidos.push(r.id);
+    if (fechaVE(r.ultimo_recordatorio_en) !== hoy) hayAlgunoSinAvisarHoy = true;
+  }
+
+  if (!idsIncluidos.length) {
+    return {
+      ok: true,
+      hoy,
+      enviado: false,
+      motivo: 'No hay pagos vencidos ni próximos en los próximos 3 días.',
+      listos: [],
+      falta_avance: [],
+    };
+  }
+
+  if (opts.soloConsultar) {
+    return { ok: true, hoy, enviado: false, solo_consultar: true, listos, falta_avance: faltaAvance };
+  }
+
+  if (!opts.forzar && !hayAlgunoSinAvisarHoy) {
+    return {
+      ok: true,
+      hoy,
+      enviado: false,
+      motivo: 'El resumen de hoy ya se envió.',
+      listos,
+      falta_avance: faltaAvance,
+    };
+  }
+
+  if (!avisos.hayCorreo()) {
+    throw new Fallo(400, 'Falta configurar el correo (RESEND_API_KEY o BREVO_API_KEY) para enviar el resumen.');
+  }
+
+  const correo = avisos.correoResumenPagos(listos, faltaAvance, hoy);
+  await avisos.enviarCorreo(correo);
+
+  await db()`update web_bonding.firma_pagos set ultimo_recordatorio_en = now() where id = any(${idsIncluidos}::uuid[])`;
+
+  return {
+    ok: true,
+    hoy,
+    enviado: true,
+    destinatario: correo.para,
+    total: idsIncluidos.length,
+    listos,
+    falta_avance: faltaAvance,
+  };
+}
+
+async function resumenPagosAdmin(c: Fila) {
+  return await ejecutarRecordatoriosPagos({
+    forzar: c.forzar !== false,
+    soloConsultar: c.solo_consultar === true,
+  });
 }

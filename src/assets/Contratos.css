@@ -77,15 +77,19 @@
 .ct-pagos { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
 .ct-pago { display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 1px solid var(--line-light); border-radius: 14px; background: #fff; }
 .ct-pago.is-listo { border-color: #b7e2c3; background: #fbfefc; }
+.ct-pago.is-vencido { border-color: #f3b5ae; background: #fffafa; }
 .ct-pago__cab { display: flex; align-items: flex-start; gap: 12px; }
 .ct-pago__num { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 50%; background: var(--ink); color: var(--paper); font-size: .8rem; font-weight: 700; }
 .ct-pago.is-listo .ct-pago__num { background: #15803D; color: #fff; }
+.ct-pago.is-vencido .ct-pago__num { background: #b42318; color: #fff; }
 .ct-pago__info { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 0; }
 .ct-pago__tit { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
 .ct-pago__tit b { font-weight: 600; font-size: .96rem; }
 .ct-pago__monto { font-family: var(--font-mono); font-size: .86rem; font-weight: 700; color: var(--ink); }
 .ct-pago__meta { margin: 0; font-size: .82rem; color: var(--ink-60); line-height: 1.4; }
 .ct-pago__nota { margin: 0; font-size: .82rem; color: #2b2b30; line-height: 1.4; }
+.ct-pago__rapidas { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.ct-pago__rapidas .ld-btn { padding: .42em .8em; font-size: .82rem; }
 .ct-pago__acc { display: flex; gap: 6px; flex: none; }
 
 .ct-pago__fac { padding: 10px 12px; border-radius: 12px; background: var(--paper); border: 1px dashed var(--line-light); display: flex; flex-direction: column; gap: 10px; }

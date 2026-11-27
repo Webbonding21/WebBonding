@@ -204,10 +204,24 @@ create table if not exists web_bonding.firma_pagos (
   factura_bytes     integer check (factura_bytes is null or factura_bytes > 0),
   factura_paginas   integer check (factura_paginas is null or factura_paginas > 0),
   factura_subida_en timestamptz,
+  requiere_avance   boolean not null default false,
+  avance_entregado  boolean not null default false,
+  avance_entregado_en date,
+  recordar_auto     boolean not null default true,
+  ultimo_recordatorio_en timestamptz,
   creado_en         timestamptz not null default now()
 );
+alter table web_bonding.firma_pagos
+  add column if not exists requiere_avance boolean not null default false,
+  add column if not exists avance_entregado boolean not null default false,
+  add column if not exists avance_entregado_en date,
+  add column if not exists recordar_auto boolean not null default true,
+  add column if not exists ultimo_recordatorio_en timestamptz;
 create index if not exists firma_pagos_sobre on web_bonding.firma_pagos (sobre_id, orden);
 create index if not exists firma_pagos_sha256 on web_bonding.firma_pagos (factura_sha256) where factura_sha256 is not null;
+create index if not exists firma_pagos_pendientes_fecha
+  on web_bonding.firma_pagos (fecha_vencimiento)
+  where estado = 'pendiente' and recordar_auto = true and fecha_vencimiento is not null;
 comment on table web_bonding.firma_pagos is 'Plan de pagos y facturas fiscales firmadas de cada sobre (webbonding.net/admin/contratos).';
 
 alter table web_bonding.firma_pagos enable row level security;
