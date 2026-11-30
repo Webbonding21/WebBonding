@@ -54,6 +54,10 @@
 
 /* ── Grilla de tarjetas contables ── */
 .fs-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.fs-grid-2--igual { align-items: stretch; }
+.fs-grid-2--igual .fs-card { display: flex; flex-direction: column; }
+.fs-grid-2--igual .fs-tabla-kv { flex: 1; }
+.fs-grid-2--igual .fs-tabla-kv > div.is-total:last-child { margin-top: auto; }
 .fs-col-stack { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .fs-card { padding: 18px 20px; }
 .fs-card-acc { display: flex; flex-wrap: wrap; gap: 10px; }
@@ -102,7 +106,7 @@
 
 /* ── Drawers: Máscara de dinero, BCV, Retenciones, Especial ── */
 .fs-dinero { position: relative; display: flex; align-items: center; margin-top: .45rem; }
-.fs-cierre-grid .fs-dinero,
+.fs-cierre-grid .fs-dinero { margin-top: 0; }
 .fs-bcv-box .fs-dinero,
 .fs-ret-panel .fs-dinero { margin-top: 4px; }
 .fs-dinero__pre { position: absolute; left: 11px; font-family: var(--font-mono); font-size: .82rem; font-weight: 700; color: var(--ink-60);
@@ -189,6 +193,7 @@
 [data-wb-tema="oscuro"] .fs-pill.is-rojo { background: rgba(220, 38, 38, .28); color: #fca5a5; }
 [data-wb-tema="oscuro"] .fs-pill.is-gris { background: rgba(243, 239, 230, .12); color: rgba(243, 239, 230, .82); }
 
+[data-wb-tema="oscuro"] .fs-tabla-kv dt b,
 [data-wb-tema="oscuro"] .fs-tabla-kv > div.is-sub dt,
 [data-wb-tema="oscuro"] .fs-tabla-kv > div.is-sub dd { color: #F3EFE6; }
 [data-wb-tema="oscuro"] .fs-tabla-kv > div.is-total { background: rgba(46, 55, 255, .22); }

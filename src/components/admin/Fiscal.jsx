@@ -471,9 +471,8 @@ function VistaResumen({
         </article>
       </div>
 
-      {/* Dos columnas de detalle contable */}
-      <div className="fs-grid-2">
-        {/* Forma 30 IVA SENIAT */}
+      {/* Fila 1: Forma 30 IVA + Flujo de Caja Libre y SEMAT (misma altura, sin huecos) */}
+      <div className="fs-grid-2 fs-grid-2--igual">
         <section className="pn-bloque fs-card">
           <div className="pn-bloque__cab">
             <h2>1. Liquidación de IVA (Forma 30 · SENIAT)</h2>
@@ -495,44 +494,73 @@ function VistaResumen({
           </dl>
         </section>
 
-        {/* Flujo de Caja Real + SEMAT + Proyección ISLR Anual */}
-        <div className="fs-col-stack">
-          <section className="pn-bloque fs-card">
-            <div className="pn-bloque__cab">
-              <h2>2. Flujo de Caja Libre y SEMAT ({nombrePeriodo(periodo)})</h2>
-              <button type="button" className="fs-link-btn" onClick={() => alImprimir('resumen')}><FiPrinter aria-hidden="true" /> Planilla PDF</button>
-            </div>
-            <dl className="fs-tabla-kv">
-              <div><dt>Cobrado neto de ventas (Total − Ret. IVA − Ret. ISLR)</dt><dd>{fmtVes(res.caja_entradas_reales)}</dd></div>
-              <div><dt>(−) Pagado en compras y gastos (incl. IGTF 3%)</dt><dd>{fmtVes(res.caja_salidas_reales)}</dd></div>
-              <div><dt>(−) Apartado IVA SENIAT del mes</dt><dd>{fmtVes(res.iva_a_pagar)}</dd></div>
-              <div><dt>(−) Apartado Alcaldía Iribarren SEMAT ({formatearNumeroVe(cfg.alicuota_municipal ?? 1.5, 2)}%)</dt><dd>{fmtVes(res.impuesto_municipal_estimado)}</dd></div>
-              {Number(res.islr_retenido_terceros_mes) > 0 && (
-                <div><dt>(−) Retenciones ISLR a enterar (antes del {venc.islrRetencionesTerceros})</dt><dd>{fmtVes(res.islr_retenido_terceros_mes)}</dd></div>
-              )}
-              <div><dt>(−) Reserva mensual sugerida de ISLR ({formatearNumeroVe(cfg.porcentaje_reserva_islr ?? 15, 0)}%)</dt><dd>{fmtVes(res.provision_islr_mes)}</dd></div>
-              <div className="is-total is-caja-row"><dt>Saldo Libre Real Disponible en Caja</dt><dd>{fmtVes(res.saldo_libre_caja_mes)}</dd></div>
-            </dl>
-          </section>
+        <section className="pn-bloque fs-card">
+          <div className="pn-bloque__cab">
+            <h2>2. Flujo de Caja Libre y SEMAT ({nombrePeriodo(periodo)})</h2>
+            <button type="button" className="fs-link-btn" onClick={() => alImprimir('resumen')}><FiPrinter aria-hidden="true" /> Planilla PDF</button>
+          </div>
+          <dl className="fs-tabla-kv">
+            <div><dt>Cobrado neto de ventas (Total − Ret. IVA − Ret. ISLR)</dt><dd>{fmtVes(res.caja_entradas_reales)}</dd></div>
+            <div><dt>(−) Pagado en compras y gastos (incl. IGTF 3%)</dt><dd>{fmtVes(res.caja_salidas_reales)}</dd></div>
+            <div><dt>(−) Apartado IVA SENIAT del mes</dt><dd>{fmtVes(res.iva_a_pagar)}</dd></div>
+            <div><dt>(−) Apartado Alcaldía Iribarren SEMAT ({formatearNumeroVe(cfg.alicuota_municipal ?? 1.5, 2)}%)</dt><dd>{fmtVes(res.impuesto_municipal_estimado)}</dd></div>
+            {Number(res.islr_retenido_terceros_mes) > 0 && (
+              <div><dt>(−) Retenciones ISLR a enterar (antes del {venc.islrRetencionesTerceros})</dt><dd>{fmtVes(res.islr_retenido_terceros_mes)}</dd></div>
+            )}
+            <div><dt>(−) Reserva mensual sugerida de ISLR ({formatearNumeroVe(cfg.porcentaje_reserva_islr ?? 15, 0)}%)</dt><dd>{fmtVes(res.provision_islr_mes)}</dd></div>
+            <div className="is-total is-caja-row"><dt>Saldo Libre Real Disponible en Caja</dt><dd>{fmtVes(res.saldo_libre_caja_mes)}</dd></div>
+          </dl>
+        </section>
+      </div>
 
-          <section className="pn-bloque fs-card">
-            <div className="pn-bloque__cab">
-              <h2>3. Proyección ISLR Anual ({islr.anio})</h2>
-              <span className="fs-sub-tag">01 ene – 31 dic</span>
+      {/* Fila 2: Proyección ISLR Anual + Calendario de Vencimientos del Período */}
+      <div className="fs-grid-2 fs-grid-2--igual">
+        <section className="pn-bloque fs-card">
+          <div className="pn-bloque__cab">
+            <h2>3. Proyección ISLR Anual ({islr.anio})</h2>
+            <span className="fs-sub-tag">01 ene – 31 dic</span>
+          </div>
+          <dl className="fs-tabla-kv">
+            <div><dt>Ingresos brutos anuales (sin IVA)</dt><dd>{fmtVes(islr.ingresos_brutos_anuales)}</dd></div>
+            <div><dt>(−) Costos y gastos deducibles anuales</dt><dd>{fmtVes(islr.gastos_deducibles_anuales)}</dd></div>
+            {Number(islr.igtf_no_deducible_anual) > 0 && (
+              <div><dt>IGTF 3% pagado en el año (no deducible Art. 18)</dt><dd>{fmtVes(islr.igtf_no_deducible_anual)}</dd></div>
+            )}
+            <div className="is-sub"><dt>Enriquecimiento neto proyectado</dt><dd>{fmtVes(islr.enriquecimiento_neto)}</dd></div>
+            <div><dt>Reserva ISLR bruta ({formatearNumeroVe(islr.porcentaje_reserva ?? 15, 1)}%)</dt><dd>{fmtVes(islr.reserva_islr_bruta)}</dd></div>
+            <div><dt>(−) Retenciones ISLR recibidas de clientes</dt><dd>{fmtVes(islr.retenciones_islr_recibidas_anual)}</dd></div>
+            <div className="is-total"><dt>ISLR Neto Proyectado (Definitiva)</dt><dd>{fmtVes(islr.islr_neto_proyectado)}</dd></div>
+          </dl>
+        </section>
+
+        <section className="pn-bloque fs-card">
+          <div className="pn-bloque__cab">
+            <h2>Calendario Fiscal — {nombrePeriodo(periodo)}</h2>
+            <span className="fs-sub-tag">Fechas límite</span>
+          </div>
+          <dl className="fs-tabla-kv">
+            <div>
+              <dt><b>IVA Ordinario (Forma 30 · SENIAT)</b><small className="fs-sub-mono">Primeros 15 días del mes siguiente</small></dt>
+              <dd><span className={`fs-pill is-${estSeniat.tono}`}>{venc.ivaSeniat}</span></dd>
             </div>
-            <dl className="fs-tabla-kv">
-              <div><dt>Ingresos brutos anuales (sin IVA)</dt><dd>{fmtVes(islr.ingresos_brutos_anuales)}</dd></div>
-              <div><dt>(−) Costos y gastos deducibles anuales</dt><dd>{fmtVes(islr.gastos_deducibles_anuales)}</dd></div>
-              {Number(islr.igtf_no_deducible_anual) > 0 && (
-                <div><dt>IGTF 3% pagado en el año (no deducible Art. 18)</dt><dd>{fmtVes(islr.igtf_no_deducible_anual)}</dd></div>
-              )}
-              <div className="is-sub"><dt>Enriquecimiento neto proyectado</dt><dd>{fmtVes(islr.enriquecimiento_neto)}</dd></div>
-              <div><dt>Reserva ISLR bruta ({formatearNumeroVe(islr.porcentaje_reserva ?? 15, 1)}%)</dt><dd>{fmtVes(islr.reserva_islr_bruta)}</dd></div>
-              <div><dt>(−) Retenciones ISLR recibidas de clientes</dt><dd>{fmtVes(islr.retenciones_islr_recibidas_anual)}</dd></div>
-              <div className="is-total"><dt>ISLR Neto Proyectado (Definitiva)</dt><dd>{fmtVes(islr.islr_neto_proyectado)}</dd></div>
-            </dl>
-          </section>
-        </div>
+            <div>
+              <dt><b>Alcaldía de Iribarren (Portal SEMAT)</b><small className="fs-sub-mono">{formatearNumeroVe(cfg.alicuota_municipal ?? 1.5, 2)}% sobre ingresos brutos sin IVA</small></dt>
+              <dd><span className={`fs-pill is-${estMuni.tono}`}>{venc.municipalSemat}</span></dd>
+            </div>
+            <div>
+              <dt><b>Retenciones ISLR a Terceros</b><small className="fs-sub-mono">Primeros 10 días del mes siguiente</small></dt>
+              <dd><span className={`fs-pill is-${Number(res.islr_retenido_terceros_pendiente) > 0 ? 'ambar' : 'gris'}`}>{venc.islrRetencionesTerceros}</span></dd>
+            </div>
+            <div>
+              <dt><b>ISLR Definitiva Anual ({islr.anio})</b><small className="fs-sub-mono">Declaración ejercicio fiscal completo</small></dt>
+              <dd><span className="fs-pill is-azul">{venc.islrDefinitiva}</span></dd>
+            </div>
+            <div className="is-total">
+              <dt>Total impuestos del mes a apartar (IVA + SEMAT + ISLR)</dt>
+              <dd>{fmtVes((Number(res.iva_a_pagar) || 0) + (Number(res.impuesto_municipal_estimado) || 0) + (Number(res.provision_islr_mes) || 0) + (Number(res.islr_retenido_terceros_mes) || 0))}</dd>
+            </div>
+          </dl>
+        </section>
       </div>
 
       {/* Formulario de Cierre y Declaración Mensual */}
