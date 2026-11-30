@@ -14,6 +14,7 @@ import Inicio from '../components/admin/Inicio';
 import Coleccion from '../components/admin/Coleccion';
 import Equipo from '../components/admin/Equipo';
 import Contratos from '../components/admin/Contratos';
+import Fiscal from '../components/admin/Fiscal';
 import Tareas from '../components/admin/Tareas';
 import CentroNotificaciones from '../components/admin/CentroNotificaciones';
 import PaletaComandos from '../components/admin/PaletaComandos';
@@ -325,7 +326,7 @@ function Panel({ sesion, acceso, recargarAcceso, tema, alternarTema }) {
           </div>
         </header>
 
-        <main className={`pn-main${seccion.vista === 'tareas' ? ' pn-main--ancho' : ''}`} key={seccion.id}>
+        <main className={`pn-main${seccion.vista === 'tareas' || seccion.vista === 'fiscal' ? ' pn-main--ancho' : ''}`} key={seccion.id}>
           {!puede ? (
             <div className="pn-sinpermiso">
               <p className="ld-error" role="alert">
@@ -338,7 +339,8 @@ function Panel({ sesion, acceso, recargarAcceso, tema, alternarTema }) {
               : seccion.vista === 'leads' ? <PanelLeads rol={rol} alCambiar={refrescar} />
                 : seccion.vista === 'equipo' ? <Equipo yo={sesion.user?.id} alCambiarRoles={recargarAcceso} />
                   : seccion.vista === 'contratos' ? <Contratos />
-                    : <Coleccion seccion={seccion} alCambiar={refrescar} />}
+                    : seccion.vista === 'fiscal' ? <Fiscal />
+                      : <Coleccion seccion={seccion} alCambiar={refrescar} />}
         </main>
       </div>
 

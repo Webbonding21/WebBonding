@@ -9,7 +9,7 @@ const ANON = import.meta.env.VITE_R4_SUPABASE_ANON_KEY;
 // ── Datos demo en memoria (?demo en desarrollo) ─────────────────────────────────────────────────────────────
 const DEMO_ROLES = [
   { codigo: 'admin', nombre: 'Administrador', descripcion: 'Acceso total al panel.', color: '#2E37FF', sistema: true, usuarios: 1,
-    secciones: ['inicio', 'tareas', 'portafolio', 'apps', 'proyectos', 'planes', 'servicios', 'preguntas', 'cifras', 'palabras', 'pilares', 'pasos', 'leads', 'catalogo', 'contratos', 'cotizador', 'equipo', 'r4'] },
+    secciones: ['inicio', 'tareas', 'portafolio', 'apps', 'proyectos', 'planes', 'servicios', 'preguntas', 'cifras', 'palabras', 'pilares', 'pasos', 'leads', 'catalogo', 'contratos', 'fiscal', 'cotizador', 'equipo', 'r4'] },
   { codigo: 'ventas', nombre: 'Ventas', descripcion: 'Tareas, leads, cotizador y R4.', color: '#15803D', sistema: true, usuarios: 1,
     secciones: ['inicio', 'tareas', 'leads', 'cotizador', 'r4'] },
   { codigo: 'lectura', nombre: 'Solo lectura', descripcion: 'Tareas y cuentas R4.', color: '#6B7280', sistema: true, usuarios: 1,
