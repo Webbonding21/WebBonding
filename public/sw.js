@@ -1,6 +1,6 @@
 /* Web Bonding PWA Service Worker: instalación, caché inteligente y notificaciones Web Push reales */
-const CACHE = 'wb-panel-v1';
-const PRECACHE = ['/icon-192.png', '/icon-512.png', '/apple-touch-icon.png', '/logoenblanco.png'];
+const CACHE = 'wb-panel-v2';
+const PRECACHE = ['/icon-192.png', '/icon-512.png', '/apple-touch-icon.png', '/logoenblanco.png', '/manifest-admin.webmanifest'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -27,6 +27,7 @@ self.addEventListener('fetch', (event) => {
   if (url.pathname.startsWith('/functions/') || url.pathname.startsWith('/rest/')) return;
 
   if (req.mode === 'navigate') {
+    const fallback = url.pathname.startsWith('/admin') || url.pathname.startsWith('/panel') ? '/admin' : '/';
     event.respondWith(
       fetch(req)
         .then((res) => {
@@ -34,7 +35,7 @@ self.addEventListener('fetch', (event) => {
           caches.open(CACHE).then((c) => c.put(req, clone)).catch(() => {});
           return res;
         })
-        .catch(() => caches.match(req).then((r) => r || caches.match('/'))),
+        .catch(() => caches.match(req).then((r) => r || caches.match(fallback))),
     );
     return;
   }

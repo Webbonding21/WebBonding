@@ -1,5 +1,6 @@
 // src/App.jsx
-import { BrowserRouter as Router, Routes, Route, useLocation } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { esStandalone } from './lib/pwa';
 
 import Navbar from './components/Navbar';
 import Footer from './components/Footer';
@@ -28,11 +29,15 @@ function App() {
 }
 
 function Contenido() {
-  const { pathname } = useLocation();
-  // /admin (el panel del equipo, con los leads en /admin/leads), /r4apertura, /leads (lleva al panel) y /firmar (la firma
-  // electrónica de contratos) son herramientas:
+  const { pathname, search } = useLocation();
+  // Si se abre desde el ícono instalado en la pantalla de inicio (PWA standalone) en la raíz «/»,
+  // entrar directo al panel administrativo (salvo que se pida explícitamente /?sitio=1).
+  if (pathname === '/' && esStandalone() && !new URLSearchParams(search).has('sitio')) {
+    return <Navigate to="/admin/tareas" replace />;
+  }
+  // /admin (el panel del equipo, con los leads en /admin/leads), /panel, /r4apertura, /leads y /firmar son herramientas:
   // se muestran solas, sin las capas del sitio.
-  const herramienta = ['/admin', '/r4apertura', '/leads', '/firmar'].some((r) => pathname.startsWith(r));
+  const herramienta = ['/admin', '/panel', '/r4apertura', '/leads', '/firmar'].some((r) => pathname.startsWith(r));
   // /crea-tu-app (la landing de anuncios), /portafolio y /apps (el enlace de la bio) van sin el menú ni el pie del sitio:
   // llevan su propio encabezado y contacto
   const landing = ['/crea-tu-app', '/portafolio', '/apps'].some((r) => pathname.startsWith(r));
@@ -42,6 +47,7 @@ function Contenido() {
       {!herramienta && !landing && <Navbar />}
       <Routes>
         <Route path="/" element={<Home />} />
+        <Route path="/panel" element={<Navigate to="/admin/tareas" replace />} />
         <Route path="/cotizador" element={<CotizadorGate><Cotizador /></CotizadorGate>} />
         <Route path="/r4apertura" element={<R4Apertura />} />
         <Route path="/crea-tu-app" element={<CreaTuApp />} />

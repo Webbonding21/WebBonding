@@ -60,6 +60,17 @@ export default function Admin() {
   }, [tema]);
 
   useEffect(() => {
+    // Si en iOS Safari se llegó a /admin navegando desde la landing sin recarga completa,
+    // recargar una sola vez para que Safari lea el HTML estático de /admin con /manifest-admin.webmanifest.
+    if (import.meta.env.PROD && esIOS() && !esStandalone() && document.documentElement.dataset.wbAdminHtml !== '1') {
+      try {
+        if (!sessionStorage.getItem('wb_admin_shell_reload')) {
+          sessionStorage.setItem('wb_admin_shell_reload', '1');
+          window.location.replace(window.location.href);
+          return undefined;
+        }
+      } catch { /* sin sessionStorage */ }
+    }
     registrarSW();
     const linkMan = document.querySelector('link[rel="manifest"]');
     const prevHref = linkMan?.getAttribute('href');
@@ -328,7 +339,7 @@ function Panel({ sesion, acceso, recargarAcceso, tema, alternarTema }) {
         </nav>
 
         <div className="pn-lado__pie">
-          <a className="pn-nav__item pn-nav__web" href="/" target="_blank" rel="noopener noreferrer">
+          <a className="pn-nav__item pn-nav__web" href="/?sitio=1" target="_blank" rel="noopener noreferrer">
             <span>Abrir webbonding.net</span> <FiArrowUpRight aria-hidden="true" className="pn-nav__ext" />
           </a>
           <div className="pn-yo">
