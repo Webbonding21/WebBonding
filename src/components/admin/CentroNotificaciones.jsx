@@ -20,7 +20,7 @@ const haceTexto = (iso) => {
   return new Date(iso).toLocaleDateString('es-VE', { day: 'numeric', month: 'short' });
 };
 
-export default function CentroNotificaciones({ abierto, cerrar, aqui, alActualizarConteo }) {
+export default function CentroNotificaciones({ abierto, cerrar, aqui, alActualizarConteo, alCambiarPush }) {
   const navegar = useNavigate();
   const [items, setItems] = useState([]);
   const [noLeidas, setNoLeidas] = useState(0);
@@ -59,9 +59,11 @@ export default function CentroNotificaciones({ abierto, cerrar, aqui, alActualiz
         setMsg('Notificaciones push desactivadas en este dispositivo.');
       } else {
         await activarPush();
-        setMsg('¡Listo! Ya recibirás notificaciones push de tareas, comentarios, leads nuevos y pagos.');
+        setMsg('¡Listo! Ya recibirás notificaciones push de tareas, cambios de estado, completadas, comentarios, leads y pagos.');
       }
-      setPush(await obtenerEstadoPush());
+      const st = await obtenerEstadoPush();
+      setPush(st);
+      if (alCambiarPush) alCambiarPush(st);
     } catch (e) {
       setErr(e.message || 'No se pudo cambiar el estado de notificaciones.');
     }
@@ -120,7 +122,7 @@ export default function CentroNotificaciones({ abierto, cerrar, aqui, alActualiz
                 {push.necesitaInstalarIOS
                   ? 'En iPhone: toca Compartir → «Añadir a pantalla de inicio» y abre la app para activar push.'
                   : push.suscrito
-                    ? 'Te avisamos al instante por tareas asignadas, comentarios, leads nuevos y pagos.'
+                    ? 'Te avisamos al instante por tareas asignadas, cambios de estado, tareas completadas, comentarios, leads y pagos.'
                     : 'Actívalas para recibir avisos incluso con la app cerrada.'}
               </span>
             </div>
@@ -147,7 +149,7 @@ export default function CentroNotificaciones({ abierto, cerrar, aqui, alActualiz
             {items.map((n) => (
               <li key={n.id}>
                 <button type="button" className={`nc-item${!n.leida_en ? ' is-nueva' : ''}`} onClick={() => abrirItem(n)}>
-                  <span className="nc-item__dot" aria-hidden="true" />
+                  <span className={`nc-item__dot is-tipo-${n.tipo || 'sistema'}`} aria-hidden="true" />
                   <span className="nc-item__cuerpo">
                     <b>{n.titulo}</b>
                     {n.cuerpo && <p>{n.cuerpo}</p>}

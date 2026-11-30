@@ -208,13 +208,17 @@ create table if not exists web_bonding.notificaciones (
   id         uuid primary key default gen_random_uuid(),
   usuario_id uuid not null references auth.users (id) on delete cascade,
   actor_id   uuid references auth.users (id) on delete set null,
-  tipo       text not null check (tipo in ('tarea_asignada', 'tarea_comentario', 'lead_nuevo', 'pago_recordatorio', 'sistema', 'prueba')),
+  tipo       text not null check (tipo in ('tarea_asignada', 'tarea_estado', 'tarea_completada', 'tarea_comentario', 'lead_nuevo', 'pago_recordatorio', 'sistema', 'prueba')),
   titulo     text not null check (length(btrim(titulo)) between 1 and 140),
   cuerpo     text check (cuerpo is null or length(cuerpo) <= 400),
   ruta       text not null default '/admin/tareas',
   leida_en   timestamptz,
   created_at timestamptz not null default now()
 );
+-- Actualizar constraint en instalaciones existentes para aceptar tarea_estado y tarea_completada
+alter table web_bonding.notificaciones drop constraint if exists notificaciones_tipo_check;
+alter table web_bonding.notificaciones add constraint notificaciones_tipo_check
+  check (tipo in ('tarea_asignada', 'tarea_estado', 'tarea_completada', 'tarea_comentario', 'lead_nuevo', 'pago_recordatorio', 'sistema', 'prueba'));
 create index if not exists notificaciones_usuario on web_bonding.notificaciones (usuario_id, created_at desc);
 
 create table if not exists web_bonding.push_suscripciones (
@@ -308,6 +312,78 @@ drop trigger if exists trg_tarea_asignada on web_bonding.tareas;
 create trigger trg_tarea_asignada
   after insert or update of asignado_a on web_bonding.tareas
   for each row execute function web_bonding.trg_fn_tarea_asignada();
+
+-- Trigger 1B: cuando una tarea cambia de estado/columna (ej. Por hacer → En revisión → Listo)
+--   · Si se completa (columna final): notifica a TODOS los admins, al responsable, al creador Y al propio actor (aunque la complete el mismo usuario).
+--   · Si cambia a otro estado (ej. En progreso / En revisión): notifica a todos los admins, al responsable y al creador (excluyendo al actor para evitar eco, salvo que un miembro del equipo la mueva).
+create or replace function web_bonding.trg_fn_tarea_estado()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_actor     uuid := (select auth.uid());
+  v_actor_nom text;
+  v_col_old   record;
+  v_col_new   record;
+  v_proy      text := case when new.proyecto is not null then '[' || new.proyecto || '] ' else '' end;
+  v_tipo      text;
+  v_titulo    text;
+  v_cuerpo    text;
+  v_dest      uuid;
+begin
+  if old.columna_id is not distinct from new.columna_id then
+    return new;
+  end if;
+
+  select nombre, es_final into v_col_old from web_bonding.tareas_columnas where id = old.columna_id;
+  select nombre, es_final into v_col_new from web_bonding.tareas_columnas where id = new.columna_id;
+  if v_col_new.nombre is null then
+    return new;
+  end if;
+
+  select coalesce(nullif(btrim(p.nombre), ''), split_part(coalesce(p.correo, u.email, 'Un compañero'), '@', 1))
+    into v_actor_nom
+    from auth.users u left join public.perfiles p on p.id = u.id
+   where u.id = v_actor;
+  v_actor_nom := coalesce(v_actor_nom, 'Alguien del equipo');
+
+  if coalesce(v_col_new.es_final, false) then
+    v_tipo   := 'tarea_completada';
+    v_titulo := left('✅ Tarea completada: ' || new.titulo, 140);
+    v_cuerpo := left(v_proy || v_actor_nom || ' la pasó de «' || coalesce(v_col_old.nombre, 'Anterior') || '» a «' || v_col_new.nombre || '»', 380);
+  else
+    v_tipo   := 'tarea_estado';
+    v_titulo := left('🔄 ' || v_actor_nom || ' movió a ' || v_col_new.nombre, 140);
+    v_cuerpo := left(v_proy || '«' || new.titulo || '» · ' || coalesce(v_col_old.nombre, 'Anterior') || ' → ' || v_col_new.nombre, 380);
+  end if;
+
+  for v_dest in
+    select distinct dest_id
+      from (
+        select p.id as dest_id from public.perfiles p where p.rol = 'admin'
+        union all
+        select new.asignado_a where new.asignado_a is not null
+        union all
+        select new.creado_por where new.creado_por is not null
+        union all
+        select v_actor where v_actor is not null and coalesce(v_col_new.es_final, false)
+      ) q
+     where dest_id is not null
+       and (coalesce(v_col_new.es_final, false) or dest_id is distinct from v_actor)
+  loop
+    insert into web_bonding.notificaciones (usuario_id, actor_id, tipo, titulo, cuerpo, ruta)
+    values (v_dest, v_actor, v_tipo, v_titulo, v_cuerpo, '/admin/tareas');
+  end loop;
+
+  return new;
+end $$;
+
+drop trigger if exists trg_tarea_estado on web_bonding.tareas;
+create trigger trg_tarea_estado
+  after update of columna_id on web_bonding.tareas
+  for each row execute function web_bonding.trg_fn_tarea_estado();
 
 -- Trigger 2: cuando alguien comenta en una tarea → avisa al responsable y creador (salvo al mismo que comentó)
 create or replace function web_bonding.trg_fn_tarea_comentario()

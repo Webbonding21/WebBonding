@@ -52,17 +52,7 @@ export async function obtenerEstadoPush() {
   return { soportado: true, permiso, suscrito: Boolean(sub), necesitaInstalarIOS: false };
 }
 
-export async function activarPush() {
-  if (!soportaPush()) {
-    if (esIOS() && !esStandalone()) {
-      throw new Error('En iPhone primero instala el panel: toca Compartir → «Añadir a pantalla de inicio» y ábrelo desde el ícono.');
-    }
-    throw new Error('Este navegador no soporta notificaciones Push.');
-  }
-  const permiso = await Notification.requestPermission();
-  if (permiso !== 'granted') {
-    throw new Error('Permiso de notificaciones denegado. Actívalo en los ajustes del navegador para webbonding.net.');
-  }
+async function suscribirYGuardarPush() {
   const reg = await registrarSW();
   if (!reg) throw new Error('No se pudo registrar el Service Worker.');
   await navigator.serviceWorker.ready;
@@ -93,6 +83,29 @@ export async function activarPush() {
     if (error) throw error;
   }
   return { ok: true };
+}
+
+export async function asegurarSuscripcionPush() {
+  if (!soportaPush() || Notification.permission !== 'granted') return { ok: false };
+  try {
+    return await suscribirYGuardarPush();
+  } catch {
+    return { ok: false };
+  }
+}
+
+export async function activarPush() {
+  if (!soportaPush()) {
+    if (esIOS() && !esStandalone()) {
+      throw new Error('En iPhone primero instala el panel: toca Compartir → «Añadir a pantalla de inicio» y ábrelo desde el ícono.');
+    }
+    throw new Error('Este navegador no soporta notificaciones Push.');
+  }
+  const permiso = await Notification.requestPermission();
+  if (permiso !== 'granted') {
+    throw new Error('Permiso de notificaciones denegado. Actívalo en los ajustes del navegador para webbonding.net.');
+  }
+  return suscribirYGuardarPush();
 }
 
 export async function desactivarPush() {

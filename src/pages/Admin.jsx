@@ -23,7 +23,9 @@ import { GRUPOS, ROLES, SECCIONES, seccionDe } from '../components/admin/seccion
 import { DEMO, leadsNuevos, resumenContenido } from '../components/admin/datos';
 import { resumenTareas } from '../lib/tareas';
 import { accesoDe } from '../lib/equipo';
-import { esIOS, esStandalone, listarNotificaciones, registrarSW } from '../lib/pwa';
+import {
+  activarPush, asegurarSuscripcionPush, esIOS, esStandalone, listarNotificaciones, obtenerEstadoPush, registrarSW,
+} from '../lib/pwa';
 import '../assets/Leads.css';
 import '../assets/Admin.css';
 import '../assets/AdminOscuro.css';
@@ -131,6 +133,10 @@ function Panel({ sesion, acceso, recargarAcceso, tema, alternarTema }) {
   const [paletaAbierta, setPaletaAbierta] = useState(false);
   const [eventoInstalar, setEventoInstalar] = useState(null);
   const [avisoIOS, setAvisoIOS] = useState(false);
+  const [pushEstado, setPushEstado] = useState(null);
+  const [bannerPushCerrado, setBannerPushCerrado] = useState(false);
+  const [activandoPush, setActivandoPush] = useState(false);
+  const [errPush, setErrPush] = useState('');
   const [menu, setMenu] = useState(false);
   const [plegado, setPlegado] = useState(() => {
     try { return localStorage.getItem('wb_panel_lado_cerrado') === '1'; } catch { return false; }
@@ -155,6 +161,46 @@ function Panel({ sesion, acceso, recargarAcceso, tema, alternarTema }) {
       window.removeEventListener('appinstalled', onInstalled);
     };
   }, []);
+
+  // Pedir permiso de notificaciones Push siempre que falte activarlo (y renovar suscripción silenciosa si ya está concedido)
+  useEffect(() => {
+    let vivo = true;
+    (async () => {
+      const st = await obtenerEstadoPush();
+      if (!vivo) return;
+      if (st.soportado && st.permiso === 'granted') {
+        await asegurarSuscripcionPush();
+        const st2 = await obtenerEstadoPush();
+        if (vivo) setPushEstado(st2);
+        return;
+      }
+      if (st.soportado && st.permiso === 'default' && !esIOS()) {
+        // En Chrome/Edge/PWA desktop pide permiso nativo al entrar; si el navegador exige clic, el banner queda visible arriba
+        try {
+          const perm = await Notification.requestPermission();
+          if (perm === 'granted') await asegurarSuscripcionPush();
+        } catch { /* navegadores que exigen gesto de usuario */ }
+        const st2 = await obtenerEstadoPush();
+        if (vivo) setPushEstado(st2);
+        return;
+      }
+      setPushEstado(st);
+    })();
+    return () => { vivo = false; };
+  }, []);
+
+  const pedirPushDesdeBanner = async () => {
+    setActivandoPush(true);
+    setErrPush('');
+    try {
+      await activarPush();
+      setPushEstado(await obtenerEstadoPush());
+    } catch (e) {
+      setErrPush(e.message || 'No se pudo activar el permiso de notificaciones.');
+      setPushEstado(await obtenerEstadoPush());
+    }
+    setActivandoPush(false);
+  };
 
   const mostrarInstalar = Boolean(eventoInstalar) || (esIOS() && !esStandalone());
   const instalarPwa = useCallback(async () => {
@@ -327,6 +373,43 @@ function Panel({ sesion, acceso, recargarAcceso, tema, alternarTema }) {
         </header>
 
         <main className={`pn-main${seccion.vista === 'tareas' || seccion.vista === 'fiscal' ? ' pn-main--ancho' : ''}`} key={seccion.id}>
+          {pushEstado && !pushEstado.suscrito && !bannerPushCerrado && (pushEstado.soportado || pushEstado.necesitaInstalarIOS) && (
+            <div className={`pn-push-banner${pushEstado.permiso === 'denied' ? ' is-warn' : ''}`} role="region" aria-label="Activar notificaciones Push">
+              <div className="pn-push-banner__izq">
+                <FiBell aria-hidden="true" />
+                <div>
+                  {pushEstado.necesitaInstalarIOS ? (
+                    <>
+                      <b>Activa las notificaciones en tu iPhone</b>
+                      <span>Toca Compartir → «Añadir a pantalla de inicio» y abre el panel desde el ícono para recibir alertas de tareas y pagos.</span>
+                    </>
+                  ) : pushEstado.permiso === 'denied' ? (
+                    <>
+                      <b>Notificaciones bloqueadas en este navegador</b>
+                      <span>Habilita el permiso de notificaciones para <b>webbonding.net</b> en los ajustes del navegador para recibir avisos cuando se muevan o completen tareas.</span>
+                    </>
+                  ) : (
+                    <>
+                      <b>Activa las notificaciones Push de Web Bonding</b>
+                      <span>Recibe alertas al instante cuando tú o tu equipo muevan una tarea (ej. a En revisión) o la completen, y cuando lleguen leads o pagos.</span>
+                    </>
+                  )}
+                  {errPush && <em className="pn-push-banner__err">{errPush}</em>}
+                </div>
+              </div>
+              <div className="pn-push-banner__acc">
+                {!pushEstado.necesitaInstalarIOS && pushEstado.permiso !== 'denied' && (
+                  <button type="button" className="ld-btn ld-btn--primario" disabled={activandoPush} onClick={pedirPushDesdeBanner}>
+                    <FiBell aria-hidden="true" /> {activandoPush ? 'Activando…' : 'Activar notificaciones'}
+                  </button>
+                )}
+                <button type="button" className="pn-ico pn-ico--chico" aria-label="Ocultar por ahora" title="Ocultar por ahora"
+                  onClick={() => setBannerPushCerrado(true)}>
+                  <FiX aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          )}
           {!puede ? (
             <div className="pn-sinpermiso">
               <p className="ld-error" role="alert">
@@ -349,6 +432,7 @@ function Panel({ sesion, acceso, recargarAcceso, tema, alternarTema }) {
         cerrar={() => setNotisAbiertas(false)}
         aqui={aqui}
         alActualizarConteo={setNoLeidas}
+        alCambiarPush={setPushEstado}
       />
       <PaletaComandos
         abierta={paletaAbierta}
