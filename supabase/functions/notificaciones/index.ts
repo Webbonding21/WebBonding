@@ -42,24 +42,26 @@ async function enviarAUsuario(usuarioId: string, payload: { id?: string; titulo:
   let enviados = 0;
   let eliminados = 0;
   const cuerpo = JSON.stringify(payload);
-  for (const s of subs) {
-    try {
-      await webpush.sendNotification(
-        { endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
-        cuerpo,
-        { TTL: 86400 },
-      );
-      enviados += 1;
-    } catch (err: unknown) {
-      const status = (err as { statusCode?: number })?.statusCode;
-      if (status === 404 || status === 410) {
-        await db()`delete from web_bonding.push_suscripciones where id = ${s.id}`.catch(() => {});
-        eliminados += 1;
-      } else {
-        console.error('push error', s.id, status, err);
+  await Promise.allSettled(
+    subs.map(async (s) => {
+      try {
+        await webpush.sendNotification(
+          { endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
+          cuerpo,
+          { TTL: 86400 },
+        );
+        enviados += 1;
+      } catch (err: unknown) {
+        const status = (err as { statusCode?: number })?.statusCode;
+        if (status === 404 || status === 410) {
+          await db()`delete from web_bonding.push_suscripciones where id = ${s.id}`.catch(() => {});
+          eliminados += 1;
+        } else {
+          console.error('push error', s.id, status, err);
+        }
       }
-    }
-  }
+    }),
+  );
   return { enviados, eliminados };
 }
 

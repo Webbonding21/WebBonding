@@ -262,7 +262,8 @@ begin
   perform net.http_post(
     url := 'https://nvzcfiexndqwdtwvzvph.supabase.co/functions/v1/notificaciones',
     headers := jsonb_build_object('Content-Type', 'application/json', 'x-cron-secret', v_secret),
-    body := jsonb_build_object('accion', 'despachar', 'notificacion_id', new.id)
+    body := jsonb_build_object('accion', 'despachar', 'notificacion_id', new.id),
+    timeout_milliseconds := 15000
   );
   return new;
 exception when others then
@@ -362,16 +363,16 @@ begin
   for v_dest in
     select distinct dest_id
       from (
+        -- Todos los administradores reciben SIEMPRE cualquier cambio de estado o completado (incluso si lo movieron desde otro dispositivo)
         select p.id as dest_id from public.perfiles p where p.rol = 'admin'
         union all
-        select new.asignado_a where new.asignado_a is not null
+        select new.asignado_a where new.asignado_a is not null and (coalesce(v_col_new.es_final, false) or new.asignado_a is distinct from v_actor)
         union all
-        select new.creado_por where new.creado_por is not null
+        select new.creado_por where new.creado_por is not null and (coalesce(v_col_new.es_final, false) or new.creado_por is distinct from v_actor)
         union all
         select v_actor where v_actor is not null and coalesce(v_col_new.es_final, false)
       ) q
      where dest_id is not null
-       and (coalesce(v_col_new.es_final, false) or dest_id is distinct from v_actor)
   loop
     insert into web_bonding.notificaciones (usuario_id, actor_id, tipo, titulo, cuerpo, ruta)
     values (v_dest, v_actor, v_tipo, v_titulo, v_cuerpo, '/admin/tareas');
