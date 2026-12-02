@@ -600,7 +600,7 @@ function ZoomBookingForm() {
             {error && <div className="us-err" role="alert">{error}</div>}
 
             <button type="submit" className="us-submit" disabled={saving}>
-              {saving ? 'Booking your Zoom...' : `Book 20-Min Zoom · ${selectedDay.weekday} ${selectedDay.day}, ${selectedSlot.label} ${tz}`}
+              {saving ? 'Booking your Zoom...' : 'Book 20-Min Zoom'}
               {!saving && <FiArrowRight aria-hidden="true" />}
             </button>
           </form>
