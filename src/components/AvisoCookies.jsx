@@ -1,11 +1,12 @@
 // src/components/AvisoCookies.jsx
 // Aviso de cookies: sale hasta que la persona elige, y vuelve si cambia la política o si lo pide desde /privacidad.
 // «Solo las necesarias» pesa lo mismo que «Aceptar»: rechazar tiene que ser igual de fácil.
-import React, { useEffect, useState } from 'react';
+/* eslint-disable react/prop-types */
+import { useEffect, useState } from 'react';
 import { eleccionCookies, guardarEleccionCookies } from '../lib/privacidad';
 import '../assets/AvisoCookies.css';
 
-function AvisoCookies() {
+function AvisoCookies({ idioma = 'es' }) {
   const [abierto, setAbierto] = useState(false);
 
   useEffect(() => {
@@ -22,15 +23,30 @@ function AvisoCookies() {
     setAbierto(false);
   };
 
+  const en = idioma === 'en';
+
   return (
-    <section className="wb-cookies" aria-label="Aviso de cookies">
+    <section className="wb-cookies" aria-label={en ? 'Cookie notice' : 'Aviso de cookies'}>
       <p className="wb-cookies__t">
-        Este sitio guarda en tu navegador solo lo necesario para funcionar. Si aceptas, también usaremos cookies para
-        medir las visitas y nuestros anuncios. <a href="/privacidad">Política de privacidad</a>
+        {en ? (
+          <>
+            We use essential browser storage to run this page and optional analytics cookies to measure our ad campaigns.{' '}
+            <a href="/privacidad">Privacy Policy</a>
+          </>
+        ) : (
+          <>
+            Este sitio guarda en tu navegador solo lo necesario para funcionar. Si aceptas, también usaremos cookies para
+            medir las visitas y nuestros anuncios. <a href="/privacidad">Política de privacidad</a>
+          </>
+        )}
       </p>
       <div className="wb-cookies__botones">
-        <button type="button" className="wb-cookies__btn" onClick={() => elegir('rechazadas')}>Solo las necesarias</button>
-        <button type="button" className="wb-cookies__btn wb-cookies__btn--si" onClick={() => elegir('aceptadas')}>Aceptar</button>
+        <button type="button" className="wb-cookies__btn" onClick={() => elegir('rechazadas')}>
+          {en ? 'Essential only' : 'Solo las necesarias'}
+        </button>
+        <button type="button" className="wb-cookies__btn wb-cookies__btn--si" onClick={() => elegir('aceptadas')}>
+          {en ? 'Accept' : 'Aceptar'}
+        </button>
       </div>
     </section>
   );

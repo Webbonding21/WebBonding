@@ -11,6 +11,7 @@ import Cotizador from './pages/Cotizador';
 import CotizadorGate from './components/CotizadorGate';
 import R4Apertura from './pages/R4Apertura';
 import CreaTuApp from './pages/CreaTuApp';
+import LandingUsa from './pages/LandingUsa';
 import Portafolio from './pages/Portafolio';
 import Apps from './pages/Apps';
 import Privacidad from './pages/Privacidad';
@@ -38,9 +39,9 @@ function Contenido() {
   // /admin (el panel del equipo, con los leads en /admin/leads), /panel, /r4apertura, /leads y /firmar son herramientas:
   // se muestran solas, sin las capas del sitio.
   const herramienta = ['/admin', '/panel', '/r4apertura', '/leads', '/firmar'].some((r) => pathname.startsWith(r));
-  // /crea-tu-app (la landing de anuncios), /portafolio y /apps (el enlace de la bio) van sin el menú ni el pie del sitio:
-  // llevan su propio encabezado y contacto
-  const landing = ['/crea-tu-app', '/portafolio', '/apps'].some((r) => pathname.startsWith(r));
+  // /crea-tu-app (la landing de anuncios), /usa (landing en inglés), /portafolio y /apps van sin menú ni pie del sitio
+  const landing = ['/crea-tu-app', '/usa', '/us', '/portafolio', '/apps'].some((r) => pathname === r || pathname.startsWith(`${r}/`));
+  const esUsa = pathname === '/usa' || pathname.startsWith('/usa/') || pathname === '/us' || pathname.startsWith('/us/');
 
   return (
     <div className="App">
@@ -51,6 +52,8 @@ function Contenido() {
         <Route path="/cotizador" element={<CotizadorGate><Cotizador /></CotizadorGate>} />
         <Route path="/r4apertura" element={<R4Apertura />} />
         <Route path="/crea-tu-app" element={<CreaTuApp />} />
+        <Route path="/usa" element={<LandingUsa />} />
+        <Route path="/us" element={<Navigate to="/usa" replace />} />
         <Route path="/portafolio" element={<Portafolio />} />
         <Route path="/apps" element={<Apps />} />
         <Route path="/privacidad" element={<Privacidad />} />
@@ -62,8 +65,8 @@ function Contenido() {
       {!herramienta && (
         <>
           {!landing && <Footer />}
-          <FloatingWhatsAppButton />
-          <AvisoCookies />
+          {!esUsa && <FloatingWhatsAppButton />}
+          <AvisoCookies idioma={esUsa ? 'en' : 'es'} />
         </>
       )}
     </div>

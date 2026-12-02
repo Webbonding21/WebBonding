@@ -3,7 +3,7 @@
 // Landing para Google Ads (idea de Roikel): sencilla y al punto, cuatro partes y un CTA distinto en cada una.
 // Todos los botones bajan al formulario; el formulario va paso a paso, guarda el lead (con la aceptación de la
 // política de privacidad) y manda los datos al WhatsApp de Web Bonding. La página completa (/) sigue siendo la informativa.
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Helmet } from 'react-helmet-async';
 import { FiArrowRight, FiArrowLeft, FiCheck, FiSmartphone, FiGrid, FiMonitor, FiHelpCircle } from 'react-icons/fi';
@@ -14,6 +14,7 @@ import Vitrina from '../components/Vitrina';
 import APPS from '../data/apps';
 import { useContenido } from '../lib/contenido';
 import { guardarLead } from '../lib/privacidad';
+import { generarEventId, initMetaPixel, trackMetaEvent } from '../lib/metaPixel';
 import '../assets/CreaTuApp.css';
 
 const WA = '584220579731';
@@ -70,6 +71,26 @@ function Formulario() {
   const [enviado, setEnviado] = useState(''); // el enlace de WhatsApp, una vez enviado
   const campo = useRef(null);
   const casilla = useRef(null);
+  const pixelDisparado = useRef(false);
+
+  // Meta Pixel en la pantalla de agradecimiento: dispara el evento estándar «Lead» una sola vez por envío
+  useEffect(() => {
+    if (enviado && !pixelDisparado.current) {
+      pixelDisparado.current = true;
+      trackMetaEvent(
+        'Lead',
+        {
+          content_name: 'CreaTuApp ES',
+          content_category: d.tipo || 'Proyecto',
+          currency: 'USD',
+          value: 0,
+        },
+        generarEventId('lead_es'),
+      );
+    } else if (!enviado) {
+      pixelDisparado.current = false;
+    }
+  }, [enviado, d.tipo]);
 
   const k = PASOS[paso];
   const primero = d.nombre.trim().split(/\s+/)[0] || '';
@@ -222,6 +243,13 @@ function Formulario() {
 }
 
 function CreaTuApp() {
+  useEffect(() => {
+    initMetaPixel();
+    const onCookies = (e) => { if (e.detail === 'aceptadas') initMetaPixel(); };
+    window.addEventListener('wb:cookies', onCookies);
+    return () => window.removeEventListener('wb:cookies', onCookies);
+  }, []);
+
   // portada: la primera pantalla de teléfono de las tres primeras apps de la vitrina (las de /admin, sección «apps»)
   const apps = useContenido('apps', APPS);
   const portada = apps.filter((a) => a.capturas?.length).slice(0, 3)

@@ -97,6 +97,25 @@
     <meta name="format-detection" content="telephone=yes" />
     <meta name="msapplication-TileColor" content="#0E0E11" />
 
+    <!-- Meta Pixel Code (excluido en /admin y /panel) -->
+    <script>
+      if (!/^\/(admin|panel)(\/|$)/.test(window.location.pathname)) {
+        !function(f,b,e,v,n,t,s)
+        {if(f.fbq)return;n=f.fbq=function(){n.callMethod?
+        n.callMethod.apply(n,arguments):n.queue.push(arguments)};
+        if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';
+        n.queue=[];t=b.createElement(e);t.async=!0;
+        t.src=v;s=b.getElementsByTagName(e)[0];
+        s.parentNode.insertBefore(t,s)}(window, document,'script',
+        'https://connect.facebook.net/en_US/fbevents.js');
+        fbq('init', '1642939460905896');
+        fbq('track', 'PageView');
+        window.__wbPixelInit = '1642939460905896';
+        window.__wbPixelFirstPath = window.location.pathname;
+      }
+    </script>
+    <!-- End Meta Pixel Code -->
+
     <!-- ============================================================
          JSON-LD STRUCTURED DATA — schema.org
          · LocalBusiness (rico, con keywords locales)
@@ -376,6 +395,7 @@
   </head>
   <body>
     <noscript>
+      <img height="1" width="1" style="display:none" src="https://www.facebook.com/tr?id=1642939460905896&ev=PageView&noscript=1" alt="" />
       <h1>Web Bonding — Agencia de desarrollo de software, apps móviles e IoT en Acarigua–Araure, Portuguesa, Venezuela.</h1>
       <p>Necesitas habilitar JavaScript para ver el sitio completo. Contáctanos por WhatsApp al +58 422 057 9731 o al correo webbonding21@gmail.com.</p>
     </noscript>
