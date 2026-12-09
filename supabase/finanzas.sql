@@ -48,12 +48,13 @@ create table if not exists web_bonding.finanzas_config (
 insert into web_bonding.finanzas_config (
   tasa_bcv, tasa_usdt, estructura_min, estructura_max, estructura_base, estructura_meses_corte,
   corte_anterior_fecha, corte_anterior_disponible_usdt, corte_anterior_cobros, corte_anterior_salidas,
-  notas_generales
+  efectivo_real_usdt, efectivo_real_bcv, notas_generales
 )
 select
   937.3539, 1096.0000, 400.00, 450.00, 425.00, 2,
   '2026-09-29'::date, 250.00, 5701.06, 5451.06,
-  'Corte base actualizado al 09/12/2026 con separación estricta USDT vs US$ BCV.'
+  282.43, 67.97,
+  'Corte actualizado y cuadrado al 09/12/2026 con saldo tangible real: 282,43 USDT y Bs. 63.712,17 (67,97 US$ BCV).'
 where not exists (select 1 from web_bonding.finanzas_config);
 
 -- ── 2. Cartera de Proyectos y Recurrentes ───────────────────────────────────────────────────────────────────
@@ -240,8 +241,10 @@ from (values
   ('nov-medina-1',     '2026-11-27'::date, 'cobro_proyecto', 'BCV',   327.15, 'medina',        'Ferreperiquito Medina — 1.º pago (50%, Bs. 303.773,63)', 'Fact. 000005', false),
   ('nov-viago-2',      '2026-11-30'::date, 'cobro_proyecto', 'USDT',  287.51, 'viago',         'ViaGO — 2.º pago (20%, Binance Pay fijo)', 'Binance Pay', false),
   ('dic-setpoint-2',   '2026-12-05'::date, 'cobro_proyecto', 'BCV',   329.96, 'setpoint',      'Set Point Beach Club — 2.º pago (40%, Convenio 2)', 'Bs. 308.958,64', false),
-  ('dic-label-1',      '2026-12-05'::date, 'cobro_proyecto', 'BCV',   377.78, 'label',         'Label Construcciones — 1.º pago (40%, Bs. 353.734,30; ret. Bs. 42.692,07)', 'Fact. 000009', false),
-  ('dic-tergonpro-1',  '2026-12-08'::date, 'cobro_proyecto', 'USDT',  386.13, 'tergonpro',     'Tergonpro — 1.º pago (50%, Opción 2 Nativa sin IVA)', 'Binance Pay', false)
+  ('dic-label-1',            '2026-12-05'::date, 'cobro_proyecto', 'BCV',   377.78, 'label',         'Label Construcciones — 1.º pago (40%, Bs. 353.734,30; ret. Bs. 42.692,07)', 'Fact. 000009', false),
+  ('dic-tergonpro-1',        '2026-12-08'::date, 'cobro_proyecto', 'USDT',  386.13, 'tergonpro',     'Tergonpro — 1.º pago (50%, Opción 2 Nativa sin IVA)', 'Binance Pay', false),
+  ('cuadre-2026-12-09-usdt', '2026-12-09'::date, 'gasto_variable', 'USDT',  366.22, null,            'Gastos operativos, variables y retiros del período (oct–09 dic · cuadre a 282,43 USDT)', 'Cuadre 09/12', false),
+  ('cuadre-2026-12-09-bcv',  '2026-12-09'::date, 'gasto_variable', 'BCV',  1506.69, null,            'Gastos operativos, IVA, cambio y salidas en Bs. (oct–09 dic · cuadre a Bs. 63.712,17)', 'Cuadre 09/12', false)
 ) as v(codigo, fecha, tipo, moneda, monto, proy_cod, concepto, referencia, es_historico)
 left join web_bonding.finanzas_proyectos p on p.codigo = v.proy_cod
 on conflict (codigo) do nothing;

@@ -496,7 +496,10 @@ function VistaResumen({ resumen, alGuardarConciliacion, alIrTab, alNuevoCobro })
           <div>
             <h2>¿Cuánto debería haber HOY en caja? (100 % tangible, cero pendiente)</h2>
             <span className="fn-sub-tag">
-              Solo dinero ya cobrado: saldo {fmtFechaVe(config.corte_anterior_fecha)} ({fmtUsdt(caja.disponible_anterior_usdt)}) + cobros reales ({fmtUsdt(cobros.periodo_usdt)} y {fmtBcv(cobros.periodo_bcv)}) − estructura ({fmtUsdt(estructura.total_aplicada_eq)}). Sin contar lo que falta por cobrar ni ingresos esperados.
+              Solo dinero ya cobrado: saldo {fmtFechaVe(config.corte_anterior_fecha)} ({fmtUsdt(caja.disponible_anterior_usdt)}) + cobros reales ({fmtUsdt(cobros.periodo_usdt)} y {fmtBcv(cobros.periodo_bcv)}) − estructura ({fmtUsdt(estructura.total_aplicada_eq)})
+              {(caja.salidas_reg_usdt > 0 || caja.salidas_reg_bcv > 0)
+                ? ` − salidas/gastos registrados (${fmtUsdt(caja.salidas_reg_usdt)} y ${fmtBcv(caja.salidas_reg_bcv)})`
+                : ''}. Sin contar lo que falta por cobrar ni ingresos esperados.
             </span>
           </div>
           <button type="button" className="fn-link-btn" onClick={alNuevoCobro}>

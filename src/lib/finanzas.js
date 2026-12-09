@@ -127,8 +127,8 @@ let DEMO_FIN_CFG = {
   corte_anterior_disponible_usdt: 250.0,
   corte_anterior_cobros: 5701.06,
   corte_anterior_salidas: 5451.06,
-  efectivo_real_usdt: null,
-  efectivo_real_bcv: null,
+  efectivo_real_usdt: 282.43,
+  efectivo_real_bcv: 67.97,
   gastos_previos: [
     { categoria: 'Administrativos', detalle: 'Registro, RIF, cuentas, envíos', monto: 1129.74 },
     { categoria: 'Publicidad', detalle: 'Flyers, chupetas, camisas, videos, salón', monto: 1600.2 },
@@ -458,6 +458,8 @@ let DEMO_FIN_DEUDAS = [
 ];
 
 let DEMO_FIN_MOVS = [
+  { id: 'm-18', fecha: '2026-12-09', tipo: 'gasto_variable', moneda: 'BCV', monto: 1506.69, proyecto_id: null, proyecto_nombre: null, deuda_id: null, deuda_acreedor: null, concepto: 'Gastos operativos, IVA, cambio y salidas en Bs. (oct–09 dic · cuadre a Bs. 63.712,17)', referencia: 'Cuadre 09/12', es_historico: false },
+  { id: 'm-17', fecha: '2026-12-09', tipo: 'gasto_variable', moneda: 'USDT', monto: 366.22, proyecto_id: null, proyecto_nombre: null, deuda_id: null, deuda_acreedor: null, concepto: 'Gastos operativos, variables y retiros del período (oct–09 dic · cuadre a 282,43 USDT)', referencia: 'Cuadre 09/12', es_historico: false },
   { id: 'm-16', fecha: '2026-12-08', tipo: 'cobro_proyecto', moneda: 'USDT', monto: 386.13, proyecto_id: 'p-tergonpro', proyecto_nombre: 'Tergonpro', deuda_id: null, deuda_acreedor: null, concepto: 'Tergonpro — 1.º pago (50%, Opción 2 Nativa sin IVA)', referencia: 'Binance Pay', es_historico: false },
   { id: 'm-15', fecha: '2026-12-05', tipo: 'cobro_proyecto', moneda: 'BCV', monto: 377.78, proyecto_id: 'p-label', proyecto_nombre: 'Label Construcciones', deuda_id: null, deuda_acreedor: null, concepto: 'Label Construcciones — 1.º pago (40%, Bs. 353.734,30; ret. Bs. 42.692,07)', referencia: 'Fact. 000009', es_historico: false },
   { id: 'm-14', fecha: '2026-12-05', tipo: 'cobro_proyecto', moneda: 'BCV', monto: 329.96, proyecto_id: 'p-setpoint', proyecto_nombre: 'Set Point Beach Club', deuda_id: null, deuda_acreedor: null, concepto: 'Set Point Beach Club — 2.º pago (40%, Convenio 2)', referencia: 'Bs. 308.958,64', es_historico: false },
@@ -1460,7 +1462,7 @@ export function imprimirReporteFinanzasPDF(resumen) {
       </thead>
       <tbody>
         <tr class="dest">
-          <td><strong>A. Con lo ya cobrado (sin contar saldos pendientes por cobrar)</strong><div class="sub">Disponible ${fmtFechaVe(config.corte_anterior_fecha)} (${formatearNumeroVe(caja.disponible_anterior_usdt)} USDT) + cobros nuevos (${formatearNumeroVe(cobros.periodo_usdt)} USDT y ${formatearNumeroVe(cobros.periodo_bcv)} BCV) − estructura aplicada (${formatearNumeroVe(estructura.total_aplicada_eq)} USDT). Antes de gastos variables, IVA y retiros.</div></td>
+          <td><strong>A. Con lo ya cobrado (100 % tangible, sin contar saldos pendientes por cobrar)</strong><div class="sub">Disponible ${fmtFechaVe(config.corte_anterior_fecha)} (${formatearNumeroVe(caja.disponible_anterior_usdt)} USDT) + cobros nuevos (${formatearNumeroVe(cobros.periodo_usdt)} USDT y ${formatearNumeroVe(cobros.periodo_bcv)} BCV) − estructura aplicada (${formatearNumeroVe(estructura.total_aplicada_eq)} USDT)${(caja.salidas_reg_usdt > 0 || caja.salidas_reg_bcv > 0) ? ` − salidas registradas (${formatearNumeroVe(caja.salidas_reg_usdt)} USDT y ${formatearNumeroVe(caja.salidas_reg_bcv)} BCV)` : ''}.</div></td>
           <td class="r"><strong>${formatearNumeroVe(caja.hoy_usdt)}</strong></td>
           <td class="r"><strong>${formatearNumeroVe(caja.hoy_bcv)}</strong></td>
           <td class="r pos"><strong>${formatearNumeroVe(caja.hoy_eq_total)}</strong></td>
