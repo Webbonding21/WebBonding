@@ -53,8 +53,8 @@ insert into web_bonding.finanzas_config (
 select
   937.3539, 1096.0000, 400.00, 450.00, 425.00, 2,
   '2026-09-29'::date, 250.00, 5701.06, 5451.06,
-  282.43, 67.97,
-  'Corte actualizado y cuadrado al 09/12/2026 con saldo tangible real: 282,43 USDT y Bs. 63.712,17 (67,97 US$ BCV).'
+  186.43, 67.97,
+  'Corte al 09/12/2026: saldo tangible 186,43 USDT y Bs. 63.712,17 (67,97 US$ BCV), descontado préstamo de 96,00 USDT a Roikel (por recuperar).'
 where not exists (select 1 from web_bonding.finanzas_config);
 
 -- ── 2. Cartera de Proyectos y Recurrentes ───────────────────────────────────────────────────────────────────
@@ -243,8 +243,9 @@ from (values
   ('dic-setpoint-2',   '2026-12-05'::date, 'cobro_proyecto', 'BCV',   329.96, 'setpoint',      'Set Point Beach Club — 2.º pago (40%, Convenio 2)', 'Bs. 308.958,64', false),
   ('dic-label-1',            '2026-12-05'::date, 'cobro_proyecto', 'BCV',   377.78, 'label',         'Label Construcciones — 1.º pago (40%, Bs. 353.734,30; ret. Bs. 42.692,07)', 'Fact. 000009', false),
   ('dic-tergonpro-1',        '2026-12-08'::date, 'cobro_proyecto', 'USDT',  386.13, 'tergonpro',     'Tergonpro — 1.º pago (50%, Opción 2 Nativa sin IVA)', 'Binance Pay', false),
-  ('cuadre-2026-12-09-usdt', '2026-12-09'::date, 'gasto_variable', 'USDT',  366.22, null,            'Gastos operativos, variables y retiros del período (oct–09 dic · cuadre a 282,43 USDT)', 'Cuadre 09/12', false),
-  ('cuadre-2026-12-09-bcv',  '2026-12-09'::date, 'gasto_variable', 'BCV',  1506.69, null,            'Gastos operativos, IVA, cambio y salidas en Bs. (oct–09 dic · cuadre a Bs. 63.712,17)', 'Cuadre 09/12', false)
+  ('cuadre-2026-12-09-usdt',     '2026-12-09'::date, 'gasto_variable', 'USDT',  366.22, null, 'Gastos operativos, variables y retiros del período (oct–09 dic · cuadre a 282,43 USDT)', 'Cuadre 09/12', false),
+  ('cuadre-2026-12-09-bcv',      '2026-12-09'::date, 'gasto_variable', 'BCV',  1506.69, null, 'Gastos operativos, IVA, cambio y salidas en Bs. (oct–09 dic · cuadre a Bs. 63.712,17)', 'Cuadre 09/12', false),
+  ('prestamo-roikel-2026-12-09', '2026-12-09'::date, 'retiro',         'USDT',   96.00, null, 'Préstamo a Roikel (por recuperar · 96,00 USDT)', 'Préstamo Roikel', false)
 ) as v(codigo, fecha, tipo, moneda, monto, proy_cod, concepto, referencia, es_historico)
 left join web_bonding.finanzas_proyectos p on p.codigo = v.proy_cod
 on conflict (codigo) do nothing;

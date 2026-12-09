@@ -127,7 +127,7 @@ let DEMO_FIN_CFG = {
   corte_anterior_disponible_usdt: 250.0,
   corte_anterior_cobros: 5701.06,
   corte_anterior_salidas: 5451.06,
-  efectivo_real_usdt: 282.43,
+  efectivo_real_usdt: 186.43,
   efectivo_real_bcv: 67.97,
   gastos_previos: [
     { categoria: 'Administrativos', detalle: 'Registro, RIF, cuentas, envíos', monto: 1129.74 },
@@ -458,6 +458,7 @@ let DEMO_FIN_DEUDAS = [
 ];
 
 let DEMO_FIN_MOVS = [
+  { id: 'm-19', fecha: '2026-12-09', tipo: 'retiro', moneda: 'USDT', monto: 96.0, proyecto_id: null, proyecto_nombre: null, deuda_id: null, deuda_acreedor: null, concepto: 'Préstamo a Roikel (por recuperar · 96,00 USDT)', referencia: 'Préstamo Roikel', es_historico: false },
   { id: 'm-18', fecha: '2026-12-09', tipo: 'gasto_variable', moneda: 'BCV', monto: 1506.69, proyecto_id: null, proyecto_nombre: null, deuda_id: null, deuda_acreedor: null, concepto: 'Gastos operativos, IVA, cambio y salidas en Bs. (oct–09 dic · cuadre a Bs. 63.712,17)', referencia: 'Cuadre 09/12', es_historico: false },
   { id: 'm-17', fecha: '2026-12-09', tipo: 'gasto_variable', moneda: 'USDT', monto: 366.22, proyecto_id: null, proyecto_nombre: null, deuda_id: null, deuda_acreedor: null, concepto: 'Gastos operativos, variables y retiros del período (oct–09 dic · cuadre a 282,43 USDT)', referencia: 'Cuadre 09/12', es_historico: false },
   { id: 'm-16', fecha: '2026-12-08', tipo: 'cobro_proyecto', moneda: 'USDT', monto: 386.13, proyecto_id: 'p-tergonpro', proyecto_nombre: 'Tergonpro', deuda_id: null, deuda_acreedor: null, concepto: 'Tergonpro — 1.º pago (50%, Opción 2 Nativa sin IVA)', referencia: 'Binance Pay', es_historico: false },
