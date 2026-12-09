@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { FiAlertCircle, FiArrowRight, FiArrowUpRight } from 'react-icons/fi';
 import { CLAVES, ESTADOS, INICIALES, consultar, contar, hace, tipoCorto } from '../leads/datos';
+import { cargarPanelFinanzas, formatearNumeroVe } from '../../lib/finanzas';
 import { SECCIONES } from './secciones';
 
 const numero = (n) => (n ?? 0).toLocaleString('es-VE');
@@ -17,10 +18,12 @@ export default function Inicio({ acceso, resumen, tareasResumen, aqui }) {
   const venta = puede('leads');
   const veTareas = puede('tareas');
   const vePortafolio = puede('portafolio');
+  const veFinanzas = puede('finanzas');
   const web = SECCIONES.filter((s) => s.grupo === 'web' && puede(s.id));
 
   const [cuenta, setCuenta] = useState(null);
   const [ultimos, setUltimos] = useState(null);
+  const [finRes, setFinRes] = useState(null);
   const [ahora] = useState(() => Date.now());
 
   useEffect(() => {
@@ -30,6 +33,13 @@ export default function Inicio({ acceso, resumen, tareasResumen, aqui }) {
     consultar(INICIALES, 0).then((r) => vivo && setUltimos(r.filas.slice(0, 6))).catch(() => vivo && setUltimos([]));
     return () => { vivo = false; };
   }, [venta]);
+
+  useEffect(() => {
+    if (!veFinanzas) return undefined;
+    let vivo = true;
+    cargarPanelFinanzas().then((r) => vivo && setFinRes(r)).catch(() => vivo && setFinRes(false));
+    return () => { vivo = false; };
+  }, [veFinanzas]);
 
   const hoy = new Date().toLocaleDateString('es-VE', { weekday: 'long', day: 'numeric', month: 'long' });
 
@@ -46,8 +56,21 @@ export default function Inicio({ acceso, resumen, tareasResumen, aqui }) {
         <p className="pn-nota">Tu usuario ({acceso?.rol_nombre ?? rol}) tiene acceso a las <a href="/r4apertura">Cuentas R4</a>. Para más secciones, pídele permiso a Williams.</p>
       )}
 
-      {(venta || veTareas || vePortafolio) && (
+      {(venta || veTareas || vePortafolio || veFinanzas) && (
         <div className="pn-kpis">
+          {veFinanzas && (
+            <Link to={aqui('/admin/finanzas')} className="pn-kpi">
+              <span>Caja teórica hoy</span>
+              <b style={{ fontSize: '1.75rem' }}>
+                {finRes === null ? '…' : finRes ? `${formatearNumeroVe(finRes.caja.hoy_eq_total, 0)} USDT` : 'Finanzas'}
+              </b>
+              <small>
+                {finRes
+                  ? `CxC ${formatearNumeroVe(finRes.cxc.eq_total, 0)} · Deudas ${formatearNumeroVe(finRes.cxp.eq_total, 0)}`
+                  : 'USDT vs US$ BCV · Abrir'}
+              </small>
+            </Link>
+          )}
           {veTareas && (
             <Link to={aqui('/admin/tareas')} className={`pn-kpi${(tareasResumen?.vencidas ?? 0) > 0 ? ' pn-kpi--coral' : ''}`}>
               <span>Tareas pendientes</span>

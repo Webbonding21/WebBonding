@@ -14,6 +14,7 @@ const RUTAS_ADMIN = [
   'admin/tareas',
   'admin/contratos',
   'admin/fiscal',
+  'admin/finanzas',
   'admin/leads',
   'admin/equipo',
   'admin/portafolio',

@@ -9,7 +9,7 @@
 // Tipos: texto · largo · numero · opciones · si_no · lista · color · imagen · capturas · enlaces · instagram · etiqueta ·
 // portada · codigo.
 import {
-  FiAward, FiBarChart2, FiBriefcase, FiColumns, FiCreditCard, FiFileText, FiFilm, FiHelpCircle, FiHome, FiInbox, FiLayers, FiPackage, FiPenTool,
+  FiAward, FiBarChart2, FiBriefcase, FiColumns, FiCreditCard, FiDollarSign, FiFileText, FiFilm, FiHelpCircle, FiHome, FiInbox, FiLayers, FiPackage, FiPenTool,
   FiPercent, FiSmartphone, FiTag, FiTrendingUp, FiType, FiUsers,
 } from 'react-icons/fi';
 import { CATEGORIES, TIERS } from '../../data/catalog';
@@ -202,6 +202,7 @@ export const SECCIONES = [
   },
   { id: 'contratos', grupo: 'ventas', nombre: 'Contratos', icono: FiPenTool, vista: 'contratos', roles: ['admin'] },
   { id: 'fiscal', grupo: 'ventas', nombre: 'Fiscal / SENIAT', icono: FiPercent, vista: 'fiscal', roles: ['admin'] },
+  { id: 'finanzas', grupo: 'ventas', nombre: 'Finanzas', icono: FiDollarSign, vista: 'finanzas', roles: ['admin'] },
   { id: 'cotizador', grupo: 'ventas', nombre: 'Cotizador', icono: FiFileText, vista: 'enlace', ruta: '/cotizador', roles: ['admin', 'ventas'] },
 
   // ── Equipo ──
@@ -213,7 +214,7 @@ export const seccionDe = (id) => SECCIONES.find((s) => s.id === id);
 
 // los roles de public.perfiles, con lo que ve cada uno
 export const ROLES = {
-  admin: { t: 'Administrador', d: 'Todo: la web, el portafolio, los leads, el catálogo, los contratos, el cotizador, R4 y los usuarios.' },
+  admin: { t: 'Administrador', d: 'Todo: la web, el portafolio, los leads, el catálogo, los contratos, Fiscal, Finanzas, el cotizador, R4 y los usuarios.' },
   ventas: { t: 'Ventas', d: 'Los leads, el cotizador con la guía de ventas y R4 para mirar.' },
   lectura: { t: 'Solo lectura', d: 'Mira las cuentas R4. Nada más.' },
 };
