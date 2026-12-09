@@ -438,20 +438,20 @@ function VistaResumen({ resumen, alGuardarConciliacion, alIrTab, alNuevoCobro })
       <div className="fn-kpis">
         <article className="fn-kpi is-hero">
           <div className="fn-kpi__top">
-            <span>Caja Teórica Hoy</span>
-            <span className="fn-pill is-lima">Real eq.</span>
+            <span>Tangible Hoy en Caja</span>
+            <span className="fn-pill is-lima">Solo cobrado</span>
           </div>
           <b>{fmtEqUsdt(caja.hoy_eq_total)}</b>
           <div className="fn-kpi__bolsillos">
             <span><i className="fn-dot is-usdt" /> {fmtUsdt(caja.hoy_usdt)}</span>
-            <span><i className="fn-dot is-bcv" /> {fmtBcv(caja.hoy_bcv)}</span>
+            <span><i className="fn-dot is-bcv" /> {fmtBcv(caja.hoy_bcv)} (Bs. {formatearNumeroVe(redondear2(caja.hoy_bcv * resumen.tasas.bcv), 2)})</span>
           </div>
         </article>
 
         <article className="fn-kpi" onClick={() => alIrTab('cartera')} role="button" tabIndex={0}
           onKeyDown={(e) => { if (e.key === 'Enter') alIrTab('cartera'); }}>
           <div className="fn-kpi__top">
-            <span>Por Cobrar Activo</span>
+            <span>Por Cobrar (Futuro)</span>
             <span className="fn-pill is-azul">{resumen.proyectos_activos.length} proy.</span>
           </div>
           <b>{fmtEqUsdt(cxc.eq_total)}</b>
@@ -479,8 +479,8 @@ function VistaResumen({ resumen, alGuardarConciliacion, alIrTab, alNuevoCobro })
 
         <article className="fn-kpi is-ok">
           <div className="fn-kpi__top">
-            <span>Posición Neta Real</span>
-            <span className="fn-pill is-verde">Cruce {fmtSignoUsdt(posicion.cruce_eq_total)}</span>
+            <span>Proyección si cobras todo</span>
+            <span className="fn-pill is-verde">Incluye CxC − CxP</span>
           </div>
           <b>{fmtEqUsdt(posicion.neto_eq_total)}</b>
           <div className="fn-kpi__bolsillos">
@@ -490,13 +490,13 @@ function VistaResumen({ resumen, alGuardarConciliacion, alIrTab, alNuevoCobro })
         </article>
       </div>
 
-      {/* Bloque explícito: Cuánto debería haber en caja hoy */}
+      {/* Bloque explícito: Cuánto debería haber en caja hoy (100% tangible) */}
       <section className="pn-bloque fn-card">
         <div className="pn-bloque__cab">
           <div>
-            <h2>¿Cuánto debería haber en caja hoy?</h2>
+            <h2>¿Cuánto debería haber HOY en caja? (100 % tangible, cero pendiente)</h2>
             <span className="fn-sub-tag">
-              Base {fmtFechaVe(config.corte_anterior_fecha)} ({fmtUsdt(caja.disponible_anterior_usdt)}) + cobros del período ({fmtEqUsdt(cobros.periodo_eq_total)}) − estructura fija ({fmtUsdt(estructura.total_aplicada_eq)})
+              Solo dinero ya cobrado: saldo {fmtFechaVe(config.corte_anterior_fecha)} ({fmtUsdt(caja.disponible_anterior_usdt)}) + cobros reales ({fmtUsdt(cobros.periodo_usdt)} y {fmtBcv(cobros.periodo_bcv)}) − estructura ({fmtUsdt(estructura.total_aplicada_eq)}). Sin contar lo que falta por cobrar ni ingresos esperados.
             </span>
           </div>
           <button type="button" className="fn-link-btn" onClick={alNuevoCobro}>
@@ -508,34 +508,40 @@ function VistaResumen({ resumen, alGuardarConciliacion, alIrTab, alNuevoCobro })
           <table className="nt-tabla fn-tabla">
             <thead>
               <tr>
-                <th>Escenario de Caja</th>
+                <th>Efectivo Tangible Hoy (Sin Cartera Futura)</th>
                 <th className="r">Bolsillo USDT</th>
-                <th className="r">Bolsillo US$ BCV</th>
-                <th className="r">Equiv. Real USDT</th>
+                <th className="r">Bolsillo US$ BCV (y Bs.)</th>
+                <th className="r">Total Tangible Eq. USDT</th>
               </tr>
             </thead>
             <tbody>
               <tr className="fn-row-dest">
                 <td>
-                  <strong>A. Con lo ya cobrado (sin contar saldos pendientes por cobrar)</strong>
+                  <strong>A. Tangible hoy en tus cuentas (solo lo ya cobrado − estructura)</strong>
                   <small className="fn-sub-txt">
-                    Antes de gastos variables, IVA y retiros no registrados. Bolsillo BCV convertido equivale a {fmtUsdt(caja.hoy_bcv_eq)}.
+                    No incluye ni un dólar de cuentas por cobrar ni recurrentes futuros. Antes de gastos variables, IVA o retiros que hayas pagado aparte.
                   </small>
                 </td>
                 <td className="r pn-mono"><b>{fmtUsdt(caja.hoy_usdt)}</b></td>
-                <td className="r pn-mono"><b>{fmtBcv(caja.hoy_bcv)}</b></td>
+                <td className="r pn-mono">
+                  <b>{fmtBcv(caja.hoy_bcv)}</b>
+                  <small className="fn-sub-txt">Bs. {formatearNumeroVe(redondear2(caja.hoy_bcv * resumen.tasas.bcv), 2)} · eq. {fmtUsdt(caja.hoy_bcv_eq)}</small>
+                </td>
                 <td className="r pn-mono fn-val-pos"><strong>{fmtEqUsdt(caja.hoy_eq_total)}</strong></td>
               </tr>
 
               <tr>
                 <td>
-                  <strong>B. Si pagas hoy todas las deudas sin cobrar saldos pendientes</strong>
+                  <strong>B. Tangible libre HOY si liquidas ya las 2 deudas (sin cobrar nada más)</strong>
                   <small className="fn-sub-txt">
-                    Cancela deudas BCV directo desde tu bolsillo BCV sin perder brecha cambiaria; el remanente BCV ({fmtBcv(caja.tras_deudas_bcv)}) equivale a {fmtUsdt(caja.tras_deudas_bcv_eq)}.
+                    Pagas Alejandro ({fmtBcv(cxp.bcv)}) directo en Bs. BCV y reservas Wilmer ({fmtUsdt(cxp.usdt)}) sin esperar cobros futuros.
                   </small>
                 </td>
                 <td className={`r pn-mono ${caja.tras_deudas_usdt < 0 ? 'fn-val-neg' : ''}`}>{fmtSignoUsdt(caja.tras_deudas_usdt)}</td>
-                <td className={`r pn-mono ${caja.tras_deudas_bcv >= 0 ? 'fn-val-pos' : 'fn-val-neg'}`}>{fmtSignoBcv(caja.tras_deudas_bcv)}</td>
+                <td className={`r pn-mono ${caja.tras_deudas_bcv >= 0 ? 'fn-val-pos' : 'fn-val-neg'}`}>
+                  {fmtSignoBcv(caja.tras_deudas_bcv)}
+                  <small className="fn-sub-txt">Bs. {formatearNumeroVe(redondear2(caja.tras_deudas_bcv * resumen.tasas.bcv), 2)}</small>
+                </td>
                 <td className={`r pn-mono ${caja.tras_deudas_eq >= 0 ? 'fn-val-pos' : 'fn-val-neg'}`}>
                   <strong>{fmtSignoUsdt(caja.tras_deudas_eq)}</strong>
                 </td>
@@ -543,10 +549,10 @@ function VistaResumen({ resumen, alGuardarConciliacion, alIrTab, alNuevoCobro })
 
               <tr className="fn-row-warn">
                 <td>
-                  <strong>C. SIN los cobros nuevos de proyectos del período</strong>
+                  <strong>C. Referencia: caja hoy SIN los cobros nuevos de proyectos del período</strong>
                   <small className="fn-sub-txt">
                     Solo saldo inicial ({fmtUsdt(caja.disponible_anterior_usdt)}) menos {estructura.meses} meses de estructura ({fmtUsdt(estructura.periodo_teorica)}).{' '}
-                    Sumando los recurrentes activos empresa del período ({fmtUsdt(caja.rec_periodo_teorico_usdt)}):{' '}
+                    Si ya entraron los recurrentes empresa del período ({fmtUsdt(caja.rec_periodo_teorico_usdt)}):{' '}
                     <b className={caja.sin_cobros_con_rec_usdt < 0 ? 'fn-val-neg' : 'fn-val-pos'}>{fmtSignoUsdt(caja.sin_cobros_con_rec_usdt)}</b>.
                   </small>
                 </td>

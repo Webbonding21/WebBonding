@@ -60,13 +60,13 @@ export default function Inicio({ acceso, resumen, tareasResumen, aqui }) {
         <div className="pn-kpis">
           {veFinanzas && (
             <Link to={aqui('/admin/finanzas')} className="pn-kpi">
-              <span>Caja teórica hoy</span>
+              <span>Tangible hoy en caja</span>
               <b style={{ fontSize: '1.75rem' }}>
                 {finRes === null ? '…' : finRes ? `${formatearNumeroVe(finRes.caja.hoy_eq_total, 0)} USDT` : 'Finanzas'}
               </b>
               <small>
                 {finRes
-                  ? `CxC ${formatearNumeroVe(finRes.cxc.eq_total, 0)} · Deudas ${formatearNumeroVe(finRes.cxp.eq_total, 0)}`
+                  ? `Solo cobrado · Deudas ${formatearNumeroVe(finRes.cxp.eq_total, 0)}`
                   : 'USDT vs US$ BCV · Abrir'}
               </small>
             </Link>

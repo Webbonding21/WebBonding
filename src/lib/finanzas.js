@@ -1427,12 +1427,12 @@ export function imprimirReporteFinanzasPDF(resumen) {
 
     <div class="kpis">
       <div class="kpi teal">
-        <div class="lbl">Caja Teórica Hoy</div>
+        <div class="lbl">Tangible Hoy (Solo Cobrado)</div>
         <div class="val">${fmtEqUsdt(caja.hoy_eq_total)}</div>
         <div class="det">${fmtUsdt(caja.hoy_usdt)} + ${fmtBcv(caja.hoy_bcv)}</div>
       </div>
       <div class="kpi ink">
-        <div class="lbl">Por Cobrar Activo</div>
+        <div class="lbl">Por Cobrar (Futuro)</div>
         <div class="val">${fmtEqUsdt(cxc.eq_total)}</div>
         <div class="det">${fmtUsdt(cxc.usdt)} + ${fmtBcv(cxc.bcv)}</div>
       </div>
@@ -1442,7 +1442,7 @@ export function imprimirReporteFinanzasPDF(resumen) {
         <div class="det">${fmtUsdt(cxp.usdt)} + ${fmtBcv(cxp.bcv)}</div>
       </div>
       <div class="kpi">
-        <div class="lbl">Posición Neta Real</div>
+        <div class="lbl">Proyección si cobras todo</div>
         <div class="val">${fmtEqUsdt(posicion.neto_eq_total)}</div>
         <div class="det">Cruce CxC−CxP: ${fmtSignoUsdt(posicion.cruce_eq_total)}</div>
       </div>
