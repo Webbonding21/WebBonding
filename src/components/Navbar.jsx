@@ -7,6 +7,7 @@ const NAV = [
   { label: 'Inicio', href: '/#home' },
   { label: 'Estudio', href: '/#about' },
   { label: 'Servicios', href: '/#services' },
+  { label: 'Apps', href: '/apps' },
   { label: 'Portafolio', href: '/portafolio' },
   { label: 'Planes', href: '/#plans' },
   { label: 'Contacto', href: '/#contact' },

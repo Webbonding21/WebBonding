@@ -60,9 +60,17 @@
 .lp-apps { position: relative; padding-block: clamp(64px, 8vw, 110px); }
 .lp-apps__p { margin: 1rem 0 0; max-width: 52ch; color: var(--paper-60); font-size: 1.05rem; line-height: 1.5; }
 .lp-vitrina { margin-top: 2rem; }
+.lp-vitrina__cats { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.lp-vitrina__cat { display: inline-flex; align-items: center; gap: 7px; padding: .48em .95em; border: 1px solid rgba(200, 242, 58, .28);
+  border-radius: 100px; background: rgba(200, 242, 58, .06); color: var(--paper-60); font-family: var(--font-mono); font-size: .74rem;
+  font-weight: 700; letter-spacing: .04em; text-transform: uppercase; cursor: pointer; transition: background .2s, color .2s, border-color .2s; }
+.lp-vitrina__cat span { opacity: .72; }
+.lp-vitrina__cat:hover { border-color: #C8F23A; color: var(--paper); }
+.lp-vitrina__cat.is-on { border-color: #C8F23A; background: #C8F23A; color: var(--ink); }
+.lp-vitrina__cat.is-on span { opacity: .85; }
 .lp-vitrina__chips { position: relative; display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
-.lp-vitrina__chip { flex: 0 0 auto; padding: .6em 1.05em; border: 1px solid var(--line-dark); border-radius: 100px; background: transparent;
-  color: var(--paper-60); font: inherit; font-size: .9rem; font-weight: 500; cursor: pointer; transition: background .2s, color .2s, border-color .2s; }
+.lp-vitrina__chip { flex: 0 0 auto; padding: .52em .95em; border: 1px solid var(--line-dark); border-radius: 100px; background: transparent;
+  color: var(--paper-60); font: inherit; font-size: .86rem; font-weight: 500; cursor: pointer; transition: background .2s, color .2s, border-color .2s; }
 .lp-vitrina__chip:hover { border-color: rgba(243, 239, 230, .42); color: var(--paper); }
 .lp-vitrina__chip.is-on { border-color: var(--paper); background: var(--paper); color: var(--ink); }
 
@@ -70,7 +78,10 @@
   background: var(--ink-2); border: 1px solid var(--line-dark); border-radius: var(--radius-lg); padding: clamp(1.2rem, 3vw, 2rem);
   animation: lp-entra .45s cubic-bezier(.2, .8, .2, 1) both; }
 .lp-app--atras { animation-name: lp-vuelve; }
+.lp-app__meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .lp-app__tipo { font-family: var(--font-mono); font-size: .72rem; letter-spacing: .06em; text-transform: uppercase; color: var(--accent-2); }
+.lp-app__estado { padding: .24em .68em; border-radius: 99px; background: rgba(200, 242, 58, .18); color: #C8F23A;
+  font-family: var(--font-mono); font-size: .66rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; }
 .lp-app h3 { font-family: var(--font-display); font-size: clamp(1.5rem, 2.6vw, 2rem); margin: .3em 0 .3em; }
 .lp-app p { color: var(--paper-60); line-height: 1.5; margin: 0; }
 .lp-app__enlaces { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 1.3em; }
@@ -229,7 +240,9 @@ textarea.lp-paso__input { min-height: 7.2em; font-size: 1.05rem; resize: vertica
   .lp-hero__vitrina { justify-content: flex-start; overflow-x: auto; }
   .lp-hero__cap1 { transform: none; }
   /* en el teléfono las etiquetas de la vitrina van en una fila que se desliza, de borde a borde */
+  .lp-vitrina__cats,
   .lp-vitrina__chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-inline: calc(var(--gutter) * -1); padding-inline: var(--gutter); }
+  .lp-vitrina__cats::-webkit-scrollbar,
   .lp-vitrina__chips::-webkit-scrollbar { display: none; }
   /* la ficha en el teléfono: tipo y nombre, después las pantallas, y abajo la descripción, los botones y las flechas */
   .lp-app { min-height: 0; gap: 0; }

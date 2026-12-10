@@ -1,35 +1,72 @@
+/* eslint-disable react/prop-types */
 // src/components/Vitrina.jsx
-// La vitrina de apps: se elige la app en las etiquetas y se ven sus pantallas reales. Las apps se manejan en /admin
-// (sección «apps»); mientras llegan de la base, o si no responde, salen las de src/data/apps.js. Las capturas pueden ser
-// de /img/apps/<slug>/ (las que vienen con la web) o enlaces del bucket de Supabase.
-// La usan /crea-tu-app y /portafolio; sus estilos (lp-vitrina, lp-app, lp-shot, lp-zoom) están en CreaTuApp.css.
-import { useEffect, useRef, useState } from 'react';
+// La vitrina completa de «Nuestras apps y sistemas»: filtros por categoría (App Store y Play, Sistemas y ERP,
+// Apps y Tiendas Web, En desarrollo y Prototipos), etiquetas por app, botones con íconos reales de App Store
+// y Google Play, y galería ampliable de pantallas reales.
+// Lee de Supabase web_bonding.contenido (sección «apps») con respaldo inmediato en src/data/apps.js.
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { FiDownload, FiArrowRight, FiArrowLeft, FiExternalLink, FiX } from 'react-icons/fi';
-import APPS from '../data/apps';
+import { SiAppstore, SiGoogleplay } from 'react-icons/si';
+import APPS, { CATEGORIAS_APPS } from '../data/apps';
 import { useContenido } from '../lib/contenido';
 import '../assets/CreaTuApp.css';
 
-// «Nuestras apps» como vitrina: se elige la app en las etiquetas (o con las flechas) y se ven sus pantallas
-// reales; cada captura se amplía al tocarla.
+function inferirCategoria(app) {
+  if (app?.categoria) return app.categoria;
+  const urls = (app?.enlaces ?? []).map((e) => e.url || '').join(' ');
+  if (/apps\.apple\.com|play\.google\.com/i.test(urls)) return 'tiendas';
+  if (/domi|viago|tergonpro|bodegones|tony/i.test(app?.slug || '')) return 'prototipos';
+  if (/sistemas|panel|crm|sigepp|formatos/i.test(app?.slug || '')) return 'sistemas';
+  return 'web';
+}
+
+function IconoEnlace({ e }) {
+  if (/apps\.apple\.com|app store/i.test(`${e.url} ${e.texto}`)) return <SiAppstore aria-hidden="true" />;
+  if (/play\.google\.com|google play|\(play\)/i.test(`${e.url} ${e.texto}`)) return <SiGoogleplay aria-hidden="true" />;
+  return e.tipo === 'descarga' ? <FiDownload aria-hidden="true" /> : <FiExternalLink aria-hidden="true" />;
+}
+
 export default function Vitrina() {
-  const apps = useContenido('apps', APPS);
+  const todas = useContenido('apps', APPS);
+  const [cat, setCat] = useState('todas');
   const [elegida, setI] = useState(0);
   const [atras, setAtras] = useState(false);
-  const [zoom, setZoom] = useState(-1); // captura ampliada; -1 = ninguna
+  const [zoom, setZoom] = useState(-1);
   const fila = useRef(null);
-  // si la lista cambia (llega la de la base) y queda más corta, se queda en la última
+
+  const conteos = useMemo(() => {
+    const c = { todas: todas.length, tiendas: 0, sistemas: 0, web: 0, prototipos: 0 };
+    for (const item of todas) {
+      const k = inferirCategoria(item);
+      if (k in c) c[k] += 1;
+    }
+    return c;
+  }, [todas]);
+
+  const apps = useMemo(() => {
+    if (cat === 'todas') return todas;
+    return todas.filter((item) => inferirCategoria(item) === cat);
+  }, [todas, cat]);
+
   const i = Math.max(0, Math.min(elegida, apps.length - 1));
   const a = apps[i];
   const capturas = a?.capturas ?? [];
   const n = capturas.length;
+
+  const cambiarCat = (nuevaCat) => {
+    setCat(nuevaCat);
+    setI(0);
+    setAtras(false);
+    setZoom(-1);
+    if (fila.current) fila.current.scrollTo({ left: 0, behavior: 'smooth' });
+  };
 
   const ver = (k) => {
     const m = (k + apps.length) % apps.length;
     setAtras(k < i);
     setZoom(-1);
     setI(m);
-    // la etiqueta elegida queda a la vista dentro de su fila, sin mover la página
     const chip = fila.current?.children[m];
     if (chip) fila.current.scrollTo({ left: chip.offsetLeft - (fila.current.clientWidth - chip.offsetWidth) / 2, behavior: 'smooth' });
   };
@@ -53,32 +90,52 @@ export default function Vitrina() {
   const z = capturas[zoom];
   return (
     <div className="lp-vitrina">
-      <div className="lp-vitrina__chips" ref={fila} role="group" aria-label="Elige una app">
+      {/* Filtros por categoría */}
+      <div className="lp-vitrina__cats" role="tablist" aria-label="Filtrar por categoría">
+        {CATEGORIAS_APPS.filter((c) => c.id === 'todas' || conteos[c.id] > 0).map((c) => (
+          <button
+            key={c.id}
+            type="button"
+            role="tab"
+            aria-selected={cat === c.id}
+            className={`lp-vitrina__cat ${cat === c.id ? 'is-on' : ''}`}
+            onClick={() => cambiarCat(c.id)}
+          >
+            {c.nombre} <span>{conteos[c.id]}</span>
+          </button>
+        ))}
+      </div>
+
+      {/* Selector de app */}
+      <div className="lp-vitrina__chips" ref={fila} role="group" aria-label="Elige un proyecto">
         {apps.map((x, k) => (
-          <button type="button" key={k} className={`lp-vitrina__chip ${k === i ? 'is-on' : ''}`} aria-pressed={k === i} onClick={() => ver(k)}>
+          <button type="button" key={x.slug || k} className={`lp-vitrina__chip ${k === i ? 'is-on' : ''}`} aria-pressed={k === i} onClick={() => ver(k)}>
             {x.chip || x.nombre}
           </button>
         ))}
       </div>
 
-      <article key={`${i}-${a.slug}`} className={`lp-app ${atras ? 'lp-app--atras' : ''}`}>
+      <article key={`${cat}-${i}-${a.slug}`} className={`lp-app ${atras ? 'lp-app--atras' : ''}`}>
         <div className="lp-app__info">
-          <span className="lp-app__tipo">{a.tipo}</span>
+          <div className="lp-app__meta">
+            <span className="lp-app__tipo">{a.tipo}</span>
+            {a.estado && <span className="lp-app__estado">{a.estado}</span>}
+          </div>
           <h3>{a.nombre}</h3>
           <p>{a.descripcion}</p>
           {a.enlaces?.length > 0 && (
             <div className="lp-app__enlaces">
               {a.enlaces.map((e, k) => (
                 <a key={k} className={`lp-app__enlace lp-app__enlace--${e.tipo}`} href={e.url} target="_blank" rel="noopener noreferrer">
-                  {e.tipo === 'descarga' ? <FiDownload aria-hidden="true" /> : <FiExternalLink aria-hidden="true" />} {e.texto}
+                  <IconoEnlace e={e} /> {e.texto}
                 </a>
               ))}
             </div>
           )}
           <div className="lp-app__pasar">
-            <button type="button" onClick={() => ver(i - 1)} aria-label="App anterior"><FiArrowLeft aria-hidden="true" /></button>
+            <button type="button" onClick={() => ver(i - 1)} aria-label="Proyecto anterior"><FiArrowLeft aria-hidden="true" /></button>
             <span>{String(i + 1).padStart(2, '0')} / {String(apps.length).padStart(2, '0')}</span>
-            <button type="button" onClick={() => ver(i + 1)} aria-label="App siguiente"><FiArrowRight aria-hidden="true" /></button>
+            <button type="button" onClick={() => ver(i + 1)} aria-label="Proyecto siguiente"><FiArrowRight aria-hidden="true" /></button>
           </div>
         </div>
         {n > 0 && (
@@ -95,7 +152,6 @@ export default function Vitrina() {
         )}
       </article>
 
-      {/* en <body>: dentro de Reveal (que anima con transform) el position: fixed quedaría encerrado en su caja */}
       {z && createPortal(
         <div className="lp-zoom" role="dialog" aria-modal="true" aria-label={`${a.nombre}: ${z.t}`} onClick={() => setZoom(-1)}>
           <figure className="lp-zoom__fig" onClick={(e) => e.stopPropagation()}>

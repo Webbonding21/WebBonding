@@ -65,7 +65,10 @@ function Work() {
             </Reveal>
           ))}
         </div>
-        <Reveal className="wb-comenzar"><StepForModal label="Comenzar ahora" /></Reveal>
+        <Reveal className="wb-comenzar" style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', alignItems: 'center', justifyContent: 'center' }}>
+          <StepForModal label="Comenzar ahora" />
+          <a href="/apps" className="wb-btn wb-btn--outline" style={{ textDecoration: 'none' }}>Ver todas las apps y sistemas →</a>
+        </Reveal>
       </div>
     </section>
   );

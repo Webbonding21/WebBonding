@@ -48,13 +48,16 @@
    (en el teléfono la columna del texto es estrecha y los botones no cabrían a su lado). */
 .ap-app { display: grid; grid-template-columns: 100px minmax(0, 1fr); grid-template-areas: "pantalla info" "botones botones";
   gap: 14px 16px; padding: 14px; border-radius: 18px; background: #FBF9F4; border: 1px solid var(--line-light); }
-.ap-app__pantalla { grid-area: pantalla; position: relative; display: block; aspect-ratio: 9 / 16; border-radius: 14px;
+.ap-app__pantalla { grid-area: pantalla; position: relative; display: block; width: 100%; padding: 0; border: 0; cursor: zoom-in; aspect-ratio: 9 / 16; border-radius: 14px;
   overflow: hidden; background: var(--paper-2); box-shadow: 0 0 0 2px var(--ink), 0 14px 28px -18px rgba(14, 14, 17, .55); }
 .ap-app__pantalla img { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; transition: transform .4s; }
 .ap-app:hover .ap-app__pantalla img { transform: scale(1.04); }
+.ap-app--web { grid-template-columns: 1fr; grid-template-areas: "pantalla" "info" "botones"; }
+.ap-app__pantalla--web { aspect-ratio: 16 / 10; border-radius: 12px; }
 .ap-app__dia { position: absolute; left: 6px; bottom: 7px; padding: .38em .62em .34em; border-radius: 100px; background: var(--lima);
   color: var(--ink); font-family: var(--font-mono); font-weight: 700; font-size: .62rem; letter-spacing: .06em;
   text-transform: uppercase; transform: rotate(-4deg); box-shadow: 0 0 0 1.5px var(--ink); }
+.ap-app__dia--est { background: #2E37FF; color: #fff; box-shadow: 0 0 0 1.5px rgba(255, 255, 255, .3); transform: none; left: 8px; bottom: 8px; }
 
 .ap-app__info { grid-area: info; align-self: center; min-width: 0; }
 .ap-app__tipo { display: block; font-family: var(--font-mono); font-size: .64rem; letter-spacing: .12em; text-transform: uppercase;
@@ -64,9 +67,9 @@
 .ap-app__linea { font-size: .93rem; line-height: 1.45; color: var(--ink-60); margin: .55em 0 0; }
 
 .ap-app__botones { grid-area: botones; display: flex; flex-wrap: wrap; gap: 8px; }
-.ap-btn { flex: 1 1 auto; display: inline-flex; align-items: center; justify-content: center; gap: .5em; min-height: 46px;
-  padding: .72em 1.1em; border-radius: 100px; border: 1.5px solid transparent; text-decoration: none; text-align: center;
-  font-family: var(--font-mono); font-weight: 700; font-size: .72rem; letter-spacing: .04em; text-transform: uppercase;
+.ap-btn { flex: 1 1 auto; display: inline-flex; align-items: center; justify-content: center; gap: .5em; min-height: 44px;
+  padding: .68em 1em; border-radius: 100px; border: 1.5px solid transparent; text-decoration: none; text-align: center; cursor: pointer;
+  font-family: var(--font-mono); font-weight: 700; font-size: .71rem; letter-spacing: .04em; text-transform: uppercase;
   line-height: 1.2; transition: transform .2s, background .2s, border-color .2s, color .2s; }
 .ap-btn:hover { transform: translateY(-2px); }
 .ap-btn svg { flex: none; font-size: 1.05em; }
@@ -89,6 +92,7 @@
 /* «La serie sigue»: la casilla que cierra la serie, sin decir cuál viene */
 .ap-sigue { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: .55rem; padding: 22px;
   border-radius: 18px; background: var(--ink); color: var(--paper); }
+.ap-sigue--claro { background: var(--ink-2); border: 1px solid var(--line-dark); }
 .ap-sigue__k { padding: .38em .7em .34em; border-radius: 100px; background: var(--lima); color: var(--ink); font-family: var(--font-mono);
   font-weight: 700; font-size: .66rem; letter-spacing: .06em; text-transform: uppercase; transform: rotate(-3deg); }
 .ap-sigue b { font-family: var(--font-display); font-weight: 700; font-size: 1.62rem; line-height: 1; letter-spacing: -.02em; margin-top: .2rem; }
@@ -100,6 +104,7 @@
    columnas) y quedan alineados entre tarjetas de la misma fila */
 @media (min-width: 760px) {
   .ap-app { grid-template-columns: 120px minmax(0, 1fr); grid-template-rows: auto 1fr; padding: 16px; }
+  .ap-app--web { grid-template-columns: 1fr; grid-template-rows: auto auto 1fr; }
   .ap-app__botones { align-self: end; }
 }
 @media (min-width: 1120px) {
