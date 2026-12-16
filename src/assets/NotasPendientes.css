@@ -313,6 +313,96 @@
 .np-btn-ia:hover { filter: brightness(1.08); }
 .np-btn-ia:active { transform: translateY(1px); }
 
+.np-btn-voz {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: .54em .98em;
+  border: 1px solid rgba(255, 90, 60, .42);
+  border-radius: 11px;
+  background: rgba(255, 90, 60, .1);
+  color: #c63419;
+  font: 700 .83rem var(--font-body);
+  cursor: pointer;
+  transition: all .15s;
+}
+.np-btn-voz:hover {
+  background: rgba(255, 90, 60, .18);
+  border-color: #FF5A3C;
+}
+.np-btn-voz.is-grabando {
+  background: #dc2626;
+  border-color: #dc2626;
+  color: #fff;
+}
+
+.np-voz-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 13px;
+  border: 1px solid rgba(46, 55, 255, .24);
+  background: rgba(46, 55, 255, .05);
+}
+.np-voz-bar.is-grabando {
+  border-color: rgba(220, 38, 38, .55);
+  background: rgba(220, 38, 38, .08);
+}
+.np-voz-bar__info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: .84rem;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+.np-voz-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #dc2626;
+  flex: none;
+  animation: np-pulso 1s ease-in-out infinite;
+}
+@keyframes np-pulso {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: .35; transform: scale(1.28); }
+}
+.np-voz-tiempo {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  font-size: .86rem;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(220, 38, 38, .14);
+  color: #b91c1c;
+}
+.np-voz-bar__btns {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.np-btn-audio-up {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: .5em .88em;
+  border: 1px solid var(--line-light);
+  border-radius: 10px;
+  background: #fff;
+  color: inherit;
+  font: 600 .8rem var(--font-body);
+  cursor: pointer;
+}
+.np-btn-audio-up:hover {
+  border-color: var(--electric);
+  color: var(--electric);
+}
+
 .np-btn-compartir {
   display: inline-flex;
   align-items: center;
@@ -669,8 +759,8 @@
   padding: 16px;
 }
 .np-modal {
-  width: min(640px, 100%);
-  max-height: 90vh;
+  width: min(700px, 100%);
+  max-height: 92vh;
   display: flex;
   flex-direction: column;
   border: 1px solid var(--line-light);
@@ -776,27 +866,40 @@
 .np-ia-item {
   display: grid;
   grid-template-columns: 22px minmax(0, 1fr) 28px;
-  align-items: center;
-  gap: 8px;
-  padding: 7px 10px;
+  align-items: start;
+  gap: 10px;
+  padding: 9px 11px;
   border: 1px solid var(--line-light);
   border-radius: 11px;
   background: rgba(14, 14, 17, .02);
 }
 .np-ia-item input[type="checkbox"] {
-  width: 17px;
-  height: 17px;
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
   accent-color: var(--electric);
   cursor: pointer;
 }
-.np-ia-item input[type="text"] {
-  width: 0;
+.np-ia-item input[type="text"],
+.np-ia-item textarea {
+  width: 100%;
   min-width: 0;
   border: 0;
+  padding: 0;
+  margin: 0;
+  resize: none;
+  overflow: hidden;
   background: none;
   color: inherit;
-  font: 500 .88rem var(--font-body);
+  font: 500 .89rem/1.42 var(--font-body);
   outline: none;
+  box-shadow: none;
+  display: block;
+}
+.np-ia-item input[type="text"]:focus,
+.np-ia-item textarea:focus {
+  outline: none;
+  box-shadow: none;
 }
 
 .np-vacio {
@@ -910,6 +1013,33 @@
 [data-wb-tema="oscuro"] .np-ia-resumen {
   background: rgba(46, 55, 255, .18);
   border-color: rgba(107, 116, 255, .36);
+}
+[data-wb-tema="oscuro"] .np-btn-voz {
+  background: rgba(255, 90, 60, .18);
+  border-color: rgba(255, 90, 60, .48);
+  color: #FF8E78;
+}
+[data-wb-tema="oscuro"] .np-btn-voz.is-grabando {
+  background: #dc2626;
+  border-color: #ef4444;
+  color: #fff;
+}
+[data-wb-tema="oscuro"] .np-voz-bar {
+  background: rgba(46, 55, 255, .14);
+  border-color: rgba(107, 116, 255, .34);
+}
+[data-wb-tema="oscuro"] .np-voz-bar.is-grabando {
+  background: rgba(220, 38, 38, .18);
+  border-color: rgba(248, 113, 113, .5);
+}
+[data-wb-tema="oscuro"] .np-voz-tiempo {
+  background: rgba(220, 38, 38, .3);
+  color: #fca5a5;
+}
+[data-wb-tema="oscuro"] .np-btn-audio-up {
+  background: rgba(243, 239, 230, .06);
+  border-color: rgba(243, 239, 230, .16);
+  color: #F3EFE6;
 }
 
 /* ── Móvil (<= 880px): alterna entre lista de hojas y la hoja abierta ── */

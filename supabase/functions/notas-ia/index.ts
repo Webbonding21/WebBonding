@@ -1,15 +1,18 @@
 // Función de Supabase «notas-ia» (webbonding.net/admin/notas):
-// Recibe las notas crudas o transcripción de una reunión con un cliente y usa Groq (openai/gpt-oss-120b)
-// para extraer automáticamente una lista limpia y accionable de ítems de checklist listos para el desarrollador.
+// Recibe notas de texto (JSON) O audio grabado / nota de voz (multipart/form-data),
+// transcribe el audio con Groq Whisper (whisper-large-v3-turbo) y extrae automáticamente
+// el checklist limpio y accionable con Groq (openai/gpt-oss-120b).
 // Se publica con:
 //   supabase functions deploy notas-ia --project-ref nvzcfiexndqwdtwvzvph --no-verify-jwt --use-api
 //
-// Reglas reales de Groq en Web Bonding (ver memoria cantera-asistente-ia / groq-modelo-retirado):
+// Reglas reales de Groq en Web Bonding:
 //   · La llamada SIEMPRE sale desde Supabase (desde Venezuela api.groq.com responde 403; desde aquí 200).
 //   · openai/gpt-oss-120b consume max_tokens razonando: siempre usar reasoning_effort: 'low' y max_tokens >= 2200.
 import postgres from 'npm:postgres@3.4.5';
 
 const GROQ_MODEL = 'openai/gpt-oss-120b';
+const GROQ_WHISPER = 'whisper-large-v3-turbo';
+const MAX_AUDIO_BYTES = 20 * 1024 * 1024; // 20 MB (límite seguro Groq Whisper)
 
 const CORS = {
   'access-control-allow-origin': '*',
@@ -58,7 +61,6 @@ function parsearRespuesta(crudo: string): { items: string[]; resumen: string } {
   const texto = String(crudo ?? '').trim();
   if (!texto) return { items: [], resumen: '' };
 
-  // Intentar JSON directo o dentro de bloque ```json
   const bloque = texto.match(/```(?:json)?\s*([\s\S]*?)```/i)?.[1]?.trim() ?? texto;
   const inicio = bloque.indexOf('{');
   const fin = bloque.lastIndexOf('}');
@@ -78,13 +80,132 @@ function parsearRespuesta(crudo: string): { items: string[]; resumen: string } {
     }
   }
 
-  // Respaldo: extraer líneas no vacías si el modelo no devolvió JSON estricto
   const items = texto
     .split(/\r?\n/)
     .map(limpiarLinea)
     .filter((l) => l.length >= 4 && !/^[{}\[\]"']/.test(l))
     .slice(0, 60);
   return { items, resumen: '' };
+}
+
+function extensionDeAudio(archivo: File): string {
+  const nom = (archivo.name || '').toLowerCase();
+  const extMatch = nom.match(/\.(webm|mp4|m4a|ogg|oga|opus|mp3|wav|flac)$/);
+  if (extMatch) return extMatch[1] === 'oga' || extMatch[1] === 'opus' ? 'ogg' : extMatch[1];
+  const tipo = (archivo.type || '').toLowerCase();
+  if (tipo.includes('mp4') || tipo.includes('m4a') || tipo.includes('aac')) return 'm4a';
+  if (tipo.includes('ogg') || tipo.includes('opus')) return 'ogg';
+  if (tipo.includes('mpeg') || tipo.includes('mp3')) return 'mp3';
+  if (tipo.includes('wav')) return 'wav';
+  return 'webm';
+}
+
+async function transcribirConGroq(archivo: File, groqKey: string, contexto: string): Promise<string> {
+  if (archivo.size <= 0) throw { estado: 400, mensaje: 'El audio llegó vacío. Graba al menos un segundo.' };
+  if (archivo.size > MAX_AUDIO_BYTES) {
+    throw { estado: 400, mensaje: 'El audio pesa más de 20 MB. Graba o sube un clip más corto.' };
+  }
+  const bytes = new Uint8Array(await archivo.arrayBuffer());
+  const ext = extensionDeAudio(archivo);
+  const blob = new Blob([bytes], { type: archivo.type || `audio/${ext}` });
+
+  const form = new FormData();
+  form.append('file', blob, `nota-voz.${ext}`);
+  form.append('model', GROQ_WHISPER);
+  form.append('language', 'es');
+  form.append('response_format', 'json');
+  form.append('temperature', '0');
+  if (contexto) {
+    form.append('prompt', `Notas técnicas de reunión de software en español de Venezuela. ${contexto}`.slice(0, 420));
+  }
+
+  const r = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${groqKey}` },
+    body: form,
+  });
+
+  if (r.status === 429) {
+    throw { estado: 429, mensaje: 'Groq Whisper recibió muchas peticiones. Espera unos segundos e intenta de nuevo.' };
+  }
+  const resp = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    throw { estado: 502, mensaje: String(resp?.error?.message ?? `Error al transcribir el audio (${r.status})`) };
+  }
+  const txt = String(resp?.text ?? '').trim();
+  if (txt.length < 3) {
+    throw { estado: 422, mensaje: 'No se escuchó voz clara en el audio. Acércate al micrófono e intenta de nuevo.' };
+  }
+  return txt;
+}
+
+async function extraerChecklist({
+  notas,
+  hojaTitulo,
+  cliente,
+  existentes,
+  groqKey,
+}: {
+  notas: string;
+  hojaTitulo: string;
+  cliente: string;
+  existentes: string[];
+  groqKey: string;
+}) {
+  const contextoHoja = [
+    hojaTitulo ? `Proyecto / Hoja: ${hojaTitulo}` : '',
+    cliente ? `Cliente: ${cliente}` : '',
+    existentes.length ? `Pendientes que YA están en la hoja (NO los repitas si ya existen igual):\n- ${existentes.join('\n- ')}` : '',
+  ].filter(Boolean).join('\n');
+
+  const sistema = [
+    'Eres el asistente técnico de Web Bonding, C.A. (estudio de desarrollo de apps y software a medida).',
+    'Tu trabajo es leer las notas crudas, dictado de voz o transcripción de una reunión con un cliente y convertirlas en un checklist limpio, concreto y accionable para el desarrollador.',
+    '',
+    'REGLAS ESTRICTAS:',
+    '1. Responde ÚNICAMENTE con un objeto JSON válido con la forma: {"resumen": "1 frase corta", "items": ["...", "..."]}.',
+    '2. Cada ítem debe ser una sola acción clara, directa y verificable en español (empezando con verbo en infinitivo si aplica: "Cambiar...", "Agregar...", "Corregir...", "Ajustar...", "Quitar...").',
+    '3. Si una frase del cliente pide 2 o 3 cosas distintas, sepáralas en ítems independientes para que el desarrollador marque cada una por separado.',
+    '4. Conserva los detalles concretos que dio el cliente: pantallas, colores, textos exactos, nombres de botones, reglas de negocio o montos.',
+    '5. Descarta muletillas habladas, saludos, relleno y charla irrelevante.',
+    '6. Sin viñetas, sin numeración al inicio de cada ítem y sin repetir los pendientes que ya están abiertos en la hoja.',
+    '7. No inventes requisitos que no estén en el audio o notas.',
+  ].join('\n');
+
+  const usuarioMsg = `${contextoHoja ? `${contextoHoja}\n\n` : ''}NOTAS / TRANSCRIPCIÓN DE LA REUNIÓN:\n"""\n${notas}\n"""`;
+
+  const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${groqKey}`,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({
+      model: GROQ_MODEL,
+      temperature: 0.2,
+      reasoning_effort: 'low',
+      max_tokens: 2400,
+      messages: [
+        { role: 'system', content: sistema },
+        { role: 'user', content: usuarioMsg },
+      ],
+    }),
+  });
+
+  if (r.status === 429) {
+    throw { estado: 429, mensaje: 'La IA (Groq) recibió muchas peticiones seguidas. Espera 10 segundos e intenta de nuevo.' };
+  }
+  const resp = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    throw { estado: 502, mensaje: String(resp?.error?.message ?? `Error de Groq (${r.status})`) };
+  }
+
+  const contenido = String(resp?.choices?.[0]?.message?.content ?? '');
+  const { items, resumen } = parsearRespuesta(contenido);
+  if (!items.length) {
+    throw { estado: 422, mensaje: 'No se detectaron pendientes concretos. Prueba dar un poco más de detalle de lo acordado.' };
+  }
+  return { items, resumen };
 }
 
 Deno.serve(async (req: Request) => {
@@ -94,86 +215,79 @@ Deno.serve(async (req: Request) => {
   try {
     await verificarAccesoNotas(req);
 
-    const cuerpo = await req.json().catch(() => ({}));
-    const notas = String(cuerpo.texto ?? '').trim();
-    const hojaTitulo = String(cuerpo.hoja_titulo ?? '').trim().slice(0, 120);
-    const cliente = String(cuerpo.cliente ?? '').trim().slice(0, 120);
-    const existentes: string[] = Array.isArray(cuerpo.existentes)
-      ? cuerpo.existentes.map((x: unknown) => String(x ?? '').trim()).filter(Boolean).slice(0, 35)
-      : [];
+    const groqKey = Deno.env.get('GROQ_API_KEY') ?? '';
+    if (!groqKey) return json({ error: 'Falta configurar GROQ_API_KEY en Supabase.' }, 500);
 
-    if (notas.length < 6) {
-      return json({ error: 'Pega al menos una línea de notas de la reunión para extraer el checklist.' }, 400);
+    const ct = (req.headers.get('content-type') ?? '').toLowerCase();
+    let textoBase = '';
+    let hojaTitulo = '';
+    let cliente = '';
+    let existentes: string[] = [];
+    let audioArchivo: File | null = null;
+    let soloTranscribir = false;
+
+    if (ct.startsWith('multipart/form-data')) {
+      const form = await req.formData();
+      const rawAudio = form.get('audio');
+      if (rawAudio && typeof rawAudio !== 'string') audioArchivo = rawAudio as File;
+      textoBase = String(form.get('texto') ?? '').trim();
+      hojaTitulo = String(form.get('hoja_titulo') ?? '').trim().slice(0, 120);
+      cliente = String(form.get('cliente') ?? '').trim().slice(0, 120);
+      soloTranscribir = String(form.get('solo_transcribir') ?? '') === '1';
+      try {
+        const parsed = JSON.parse(String(form.get('existentes') ?? '[]'));
+        if (Array.isArray(parsed)) {
+          existentes = parsed.map((x: unknown) => String(x ?? '').trim()).filter(Boolean).slice(0, 35);
+        }
+      } catch {
+        existentes = [];
+      }
+    } else {
+      const cuerpo = await req.json().catch(() => ({}));
+      textoBase = String(cuerpo.texto ?? '').trim();
+      hojaTitulo = String(cuerpo.hoja_titulo ?? '').trim().slice(0, 120);
+      cliente = String(cuerpo.cliente ?? '').trim().slice(0, 120);
+      existentes = Array.isArray(cuerpo.existentes)
+        ? cuerpo.existentes.map((x: unknown) => String(x ?? '').trim()).filter(Boolean).slice(0, 35)
+        : [];
     }
-    if (notas.length > 18000) {
+
+    let transcripcion = '';
+    if (audioArchivo) {
+      const pista = [hojaTitulo, cliente].filter(Boolean).join(' · ');
+      transcripcion = await transcribirConGroq(audioArchivo, groqKey, pista);
+      if (soloTranscribir) {
+        return json({ ok: true, modelo_voz: GROQ_WHISPER, transcripcion });
+      }
+    }
+
+    const notasCombinadas = [textoBase, transcripcion].filter(Boolean).join('\n\n').trim();
+    if (notasCombinadas.length < 6) {
+      return json({ error: 'Dicta un audio o pega al menos una línea de notas para extraer el checklist.' }, 400);
+    }
+    if (notasCombinadas.length > 18000) {
       return json({ error: 'El texto es demasiado largo (máximo 18.000 caracteres por vez). Divídelo en dos partes.' }, 400);
     }
 
-    const groqKey = Deno.env.get('GROQ_API_KEY') ?? '';
-    if (!groqKey) {
-      return json({ error: 'Falta configurar GROQ_API_KEY en Supabase.' }, 500);
-    }
-
-    const contextoHoja = [
-      hojaTitulo ? `Proyecto / Hoja: ${hojaTitulo}` : '',
-      cliente ? `Cliente: ${cliente}` : '',
-      existentes.length ? `Pendientes que YA están en la hoja (NO los repitas si ya existen igual):\n- ${existentes.join('\n- ')}` : '',
-    ].filter(Boolean).join('\n');
-
-    const sistema = [
-      'Eres el asistente técnico de Web Bonding, C.A. (estudio de desarrollo de apps y software a medida).',
-      'Tu trabajo es leer las notas crudas, resumen o transcripción de una reunión con un cliente y convertirlas en un checklist limpio, concreto y accionable para el desarrollador.',
-      '',
-      'REGLAS ESTRICTAS:',
-      '1. Responde ÚNICAMENTE con un objeto JSON válido con la forma: {"resumen": "1 frase corta", "items": ["...", "..."]}.',
-      '2. Cada ítem debe ser una sola acción clara, directa y verificable en español (empezando con verbo en infinitivo si aplica: "Cambiar...", "Agregar...", "Corregir...", "Ajustar...", "Quitar...").',
-      '3. Si una frase del cliente pide 2 o 3 cosas distintas, sepáralas en ítems independientes para que el desarrollador marque cada una por separado.',
-      '4. Conserva los detalles concretos que dio el cliente: pantallas, colores, textos exactos, nombres de botones, reglas de negocio o montos.',
-      '5. Descarta saludos, relleno, charla irrelevante y decisiones que no requieren trabajo técnico o seguimiento.',
-      '6. Sin viñetas, sin numeración al inicio de cada ítem y sin repetir los pendientes que ya están abiertos en la hoja.',
-      '7. No inventes requisitos que no estén en las notas.',
-    ].join('\n');
-
-    const usuarioMsg = `${contextoHoja ? `${contextoHoja}\n\n` : ''}NOTAS DE LA REUNIÓN:\n"""\n${notas}\n"""`;
-
-    const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        authorization: `Bearer ${groqKey}`,
-        'content-type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: GROQ_MODEL,
-        temperature: 0.2,
-        reasoning_effort: 'low',
-        max_tokens: 2400,
-        messages: [
-          { role: 'system', content: sistema },
-          { role: 'user', content: usuarioMsg },
-        ],
-      }),
+    const { items, resumen } = await extraerChecklist({
+      notas: notasCombinadas,
+      hojaTitulo,
+      cliente,
+      existentes,
+      groqKey,
     });
 
-    if (r.status === 429) {
-      return json({ error: 'La IA (Groq) recibió muchas peticiones seguidas. Espera 10 segundos e intenta de nuevo.' }, 429);
-    }
-    const resp = await r.json().catch(() => ({}));
-    if (!r.ok) {
-      const msg = String(resp?.error?.message ?? `Error de Groq (${r.status})`);
-      return json({ error: msg }, 502);
-    }
-
-    const contenido = String(resp?.choices?.[0]?.message?.content ?? '');
-    const { items, resumen } = parsearRespuesta(contenido);
-    if (!items.length) {
-      return json({ error: 'No se detectaron pendientes concretos en ese texto. Prueba pegar más detalle de lo acordado.' }, 422);
-    }
-
-    return json({ ok: true, modelo: GROQ_MODEL, resumen, items });
+    return json({
+      ok: true,
+      modelo: GROQ_MODEL,
+      ...(transcripcion ? { modelo_voz: GROQ_WHISPER, transcripcion } : {}),
+      resumen,
+      items,
+    });
   } catch (e: unknown) {
     const err = e as { estado?: number; mensaje?: string };
     if (err?.estado) return json({ error: err.mensaje ?? 'Error' }, err.estado);
     console.error('notas-ia error:', e);
-    return json({ error: 'No se pudo procesar la nota con IA. Intenta de nuevo en un momento.' }, 500);
+    return json({ error: 'No se pudo procesar con IA. Intenta de nuevo en un momento.' }, 500);
   }
 });

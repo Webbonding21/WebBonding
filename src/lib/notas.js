@@ -330,3 +330,52 @@ export async function extraerChecklistConIA({ texto, hojaTitulo = '', cliente = 
   if (!r.ok) throw new Error(j.error || `Error de IA (${r.status})`);
   return j;
 }
+
+export async function extraerChecklistDeAudioConIA({
+  audioBlob,
+  nombreArchivo = 'nota-voz.webm',
+  textoPrevio = '',
+  hojaTitulo = '',
+  cliente = '',
+  existentes = [],
+}) {
+  if (DEMO) {
+    return {
+      ok: true,
+      modelo: 'demo',
+      modelo_voz: 'whisper-large-v3-turbo',
+      transcripcion: 'Acordamos con el cliente restringir el acceso a supervisores, dejar a los técnicos en modo informativo y hacer dinámica la especialidad.',
+      resumen: 'Ajustes de permisos y especialidades dictados por voz (modo demo).',
+      items: [
+        'Restringir el acceso completo de la aplicación únicamente a supervisores',
+        'Configurar la vista de técnicos en modo solo informativo',
+        'Hacer dinámica la lista de especialidades en lugar de dejarla fija en climatización',
+      ],
+    };
+  }
+  const { data } = await supabaseR4.auth.getSession();
+  const jwt = data.session?.access_token ?? '';
+  const form = new FormData();
+  form.append('audio', audioBlob, nombreArchivo);
+  if (textoPrevio.trim()) form.append('texto', textoPrevio.trim());
+  if (hojaTitulo) form.append('hoja_titulo', hojaTitulo);
+  if (cliente) form.append('cliente', cliente);
+  if (existentes.length) form.append('existentes', JSON.stringify(existentes));
+
+  let r;
+  try {
+    r = await fetch(NOTAS_IA_URL, {
+      method: 'POST',
+      headers: {
+        apikey: ANON,
+        authorization: `Bearer ${jwt}`,
+      },
+      body: form,
+    });
+  } catch {
+    throw new Error('No hay conexión con el servidor de IA. Revisa tu internet e intenta de nuevo.');
+  }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `Error de IA de voz (${r.status})`);
+  return j;
+}

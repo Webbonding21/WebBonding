@@ -7,13 +7,13 @@
 // - Enlace público compartible de solo lectura (/notas/:token) para que el cliente vea el progreso en vivo.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  FiArchive, FiArrowLeft, FiCheck, FiCheckSquare, FiCopy, FiEdit2, FiExternalLink, FiLink2, FiPlus,
-  FiRefreshCw, FiSearch, FiShare2, FiTrash2, FiX, FiZap,
+  FiArchive, FiArrowLeft, FiCheck, FiCheckSquare, FiCopy, FiEdit2, FiExternalLink, FiLink2, FiMic, FiPlus,
+  FiRefreshCw, FiSearch, FiShare2, FiSquare, FiTrash2, FiUpload, FiX, FiZap,
 } from 'react-icons/fi';
 import {
   actualizarItemNota, borrarHojaNota, borrarItemNota, crearItemNota, crearItemsLoteNota,
-  extraerChecklistConIA, guardarHojaNota, listarHojasNotas, obtenerHojaNota, regenerarTokenNota,
-  urlPublicaNota,
+  extraerChecklistConIA, extraerChecklistDeAudioConIA, guardarHojaNota, listarHojasNotas,
+  obtenerHojaNota, regenerarTokenNota, urlPublicaNota,
 } from '../../lib/notas';
 import '../../assets/NotasPendientes.css';
 
@@ -55,7 +55,7 @@ export default function NotasPendientes({ alCambiar }) {
   const [compartirAbierto, setCompartirAbierto] = useState(false);
   const [copiado, setCopiado] = useState(false);
   const [modalHoja, setModalHoja] = useState(null); // null | { modo: 'crear' | 'editar', hoja? }
-  const [modalIA, setModalIA] = useState(false);
+  const [modalIA, setModalIA] = useState(null); // null | { iniciarVoz: boolean }
 
   // Refs para experiencia instantánea estilo Apple Notes / Notion sin perder teclas
   const inputsRef = useRef(new Map());
@@ -528,7 +528,7 @@ export default function NotasPendientes({ alCambiar }) {
         return prox;
       });
       setFiltro('todos');
-      setModalIA(false);
+      setModalIA(null);
       alCambiar?.();
     } finally {
       setGuardando(false);
@@ -680,8 +680,12 @@ export default function NotasPendientes({ alCambiar }) {
                   </div>
 
                   <div className="np-hoja__acciones">
-                    <button type="button" className="np-btn-ia" onClick={() => setModalIA(true)}
-                      title="Pegar notas o transcripción de reunión y extraer checklist con Groq IA">
+                    <button type="button" className="np-btn-voz" onClick={() => setModalIA({ iniciarVoz: true })}
+                      title="Hablar por micrófono para que Groq IA transcriba y saque el checklist automáticamente">
+                      <FiMic aria-hidden="true" /> Dictar con IA
+                    </button>
+                    <button type="button" className="np-btn-ia" onClick={() => setModalIA({ iniciarVoz: false })}
+                      title="Pegar notas, subir audio o dictar y extraer checklist con Groq IA">
                       <FiZap aria-hidden="true" /> Extraer con IA
                     </button>
                     <button
@@ -884,7 +888,8 @@ export default function NotasPendientes({ alCambiar }) {
         <ModalExtraerIA
           hoja={hoja}
           existentes={existentesPendientes}
-          cerrar={() => setModalIA(false)}
+          iniciarVoz={Boolean(modalIA.iniciarVoz)}
+          cerrar={() => setModalIA(null)}
           alAgregar={agregarDesdeIA}
         />
       )}
@@ -988,21 +993,181 @@ function ModalHoja({ modo, inicial, cerrar, alGuardar, alArchivar, alBorrar }) {
   );
 }
 
-// ── Modal Extraer Checklist desde Reunión con IA (Groq openai/gpt-oss-120b) ──────────────────────────────────
-function ModalExtraerIA({ hoja, existentes, cerrar, alAgregar }) {
+const fmtSegundos = (s) => {
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+};
+
+function mimeAudioSoportado() {
+  if (typeof window === 'undefined' || typeof window.MediaRecorder === 'undefined') return '';
+  const opciones = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus'];
+  return opciones.find((t) => typeof MediaRecorder.isTypeSupported === 'function' && MediaRecorder.isTypeSupported(t)) || '';
+}
+
+// ── Modal Extraer Checklist desde Reunión o Voz con IA (Groq Whisper + openai/gpt-oss-120b) ─────────────────
+function ModalExtraerIA({ hoja, existentes, iniciarVoz = false, cerrar, alAgregar }) {
   const [texto, setTexto] = useState('');
   const [analizando, setAnalizando] = useState(false);
+  const [estadoIA, setEstadoIA] = useState('');
   const [insertando, setInsertando] = useState(false);
   const [resumen, setResumen] = useState('');
   const [propuestos, setPropuestos] = useState([]); // [{ id, texto, incluir }]
   const [err, setErr] = useState('');
 
+  // Estado de grabación de voz (MediaRecorder compatible iOS Safari / Chrome Mac / Android)
+  const [grabando, setGrabando] = useState(false);
+  const [segundos, setSegundos] = useState(0);
+  const recorderRef = useRef(null);
+  const streamRef = useRef(null);
+  const chunksRef = useRef([]);
+  const cancelarGrabRef = useRef(false);
+  const timerGrabRef = useRef(null);
+  const inputAudioRef = useRef(null);
+  const textoRef = useRef(texto);
+  useEffect(() => { textoRef.current = texto; }, [texto]);
+
+  const liberarMicrofono = useCallback(() => {
+    if (timerGrabRef.current) {
+      clearInterval(timerGrabRef.current);
+      timerGrabRef.current = null;
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => { try { t.stop(); } catch { /* noop */ } });
+      streamRef.current = null;
+    }
+    recorderRef.current = null;
+    setGrabando(false);
+  }, []);
+
+  useEffect(() => () => {
+    cancelarGrabRef.current = true;
+    try { recorderRef.current?.stop(); } catch { /* noop */ }
+    liberarMicrofono();
+  }, [liberarMicrofono]);
+
+  const procesarAudio = useCallback(async (blob, nombreArchivo) => {
+    setAnalizando(true);
+    setEstadoIA('Transcribiendo tu voz y sacando tareas con Groq IA…');
+    setErr('');
+    try {
+      const r = await extraerChecklistDeAudioConIA({
+        audioBlob: blob,
+        nombreArchivo,
+        textoPrevio: textoRef.current,
+        hojaTitulo: hoja.titulo,
+        cliente: hoja.cliente || '',
+        existentes,
+      });
+      if (r.transcripcion) {
+        setTexto((prev) => (prev.trim() ? `${prev.trim()}\n\n${r.transcripcion}` : r.transcripcion));
+      }
+      setResumen(r.resumen || '');
+      setPropuestos((r.items ?? []).map((t, idx) => ({ id: `ia-${idx}-${Date.now()}`, texto: t, incluir: true })));
+    } catch (e) {
+      setErr(e.message || 'No se pudo procesar el audio con IA.');
+    } finally {
+      setAnalizando(false);
+      setEstadoIA('');
+    }
+  }, [hoja.titulo, hoja.cliente, existentes]);
+
+  const iniciarGrabacion = useCallback(async () => {
+    setErr('');
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia || typeof window.MediaRecorder === 'undefined') {
+      setErr('Tu navegador no soporta grabación directa. Puedes subir una nota de voz con el botón «Subir audio».');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      streamRef.current = stream;
+      chunksRef.current = [];
+      cancelarGrabRef.current = false;
+
+      const mime = mimeAudioSoportado();
+      const rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+      recorderRef.current = rec;
+
+      rec.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) chunksRef.current.push(ev.data);
+      };
+      rec.onstop = () => {
+        const cancelada = cancelarGrabRef.current;
+        const tipoFinal = rec.mimeType || mime || 'audio/webm';
+        const pedazos = [...chunksRef.current];
+        chunksRef.current = [];
+        liberarMicrofono();
+        if (cancelada) return;
+        const blob = new Blob(pedazos, { type: tipoFinal });
+        if (blob.size < 400) {
+          setErr('El audio quedó demasiado corto. Habla un poco más y vuelve a intentar.');
+          return;
+        }
+        const ext = tipoFinal.includes('mp4') ? 'm4a' : tipoFinal.includes('ogg') ? 'ogg' : 'webm';
+        procesarAudio(blob, `dictado-${Date.now()}.${ext}`);
+      };
+
+      rec.start(250);
+      setSegundos(0);
+      setGrabando(true);
+      timerGrabRef.current = setInterval(() => setSegundos((s) => s + 1), 1000);
+    } catch (e) {
+      liberarMicrofono();
+      if (e?.name === 'NotAllowedError' || e?.name === 'PermissionDeniedError') {
+        setErr('Permiso de micrófono denegado. Habilítalo en tu navegador o sube una nota de voz.');
+      } else {
+        setErr('No se pudo abrir el micrófono. Revisa que no esté ocupado por otra app.');
+      }
+    }
+  }, [liberarMicrofono, procesarAudio]);
+
+  const detenerYExtraer = () => {
+    cancelarGrabRef.current = false;
+    try {
+      if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+        recorderRef.current.stop();
+      }
+    } catch {
+      liberarMicrofono();
+    }
+  };
+
+  const cancelarGrabacion = () => {
+    cancelarGrabRef.current = true;
+    try {
+      if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+        recorderRef.current.stop();
+      } else {
+        liberarMicrofono();
+      }
+    } catch {
+      liberarMicrofono();
+    }
+  };
+
+  // Si abrió desde el botón «Dictar con IA», arrancar micrófono automáticamente
+  const autoInicioRef = useRef(false);
+  useEffect(() => {
+    if (iniciarVoz && !autoInicioRef.current) {
+      autoInicioRef.current = true;
+      iniciarGrabacion();
+    }
+  }, [iniciarVoz, iniciarGrabacion]);
+
+  const alSubirArchivoAudio = (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    procesarAudio(file, file.name || 'nota-voz.ogg');
+  };
+
   const analizar = async () => {
     if (texto.trim().length < 6) {
-      setErr('Pega las notas, minuta o transcripción de la reunión primero.');
+      setErr('Dicta un audio o pega las notas de la reunión primero.');
       return;
     }
     setAnalizando(true);
+    setEstadoIA('Analizando notas con Groq IA…');
     setErr('');
     try {
       const r = await extraerChecklistConIA({
@@ -1017,6 +1182,7 @@ function ModalExtraerIA({ hoja, existentes, cerrar, alAgregar }) {
       setErr(e.message || 'No se pudo analizar con IA.');
     } finally {
       setAnalizando(false);
+      setEstadoIA('');
     }
   };
 
@@ -1034,32 +1200,81 @@ function ModalExtraerIA({ hoja, existentes, cerrar, alAgregar }) {
     }
   };
 
+  const cerrarSeguro = () => {
+    if (grabando) cancelarGrabacion();
+    cerrar();
+  };
+
   return (
-    <div className="np-velo" role="dialog" aria-modal="true" onClick={cerrar}>
+    <div className="np-velo" role="dialog" aria-modal="true" onClick={cerrarSeguro}>
       <div className="np-modal" onClick={(e) => e.stopPropagation()}>
         <div className="np-modal__cab">
-          <h2><FiZap aria-hidden="true" /> Extraer checklist de reunión con IA</h2>
-          <button type="button" className="pn-ico pn-ico--chico" onClick={cerrar} aria-label="Cerrar"><FiX aria-hidden="true" /></button>
+          <h2><FiZap aria-hidden="true" /> Extraer checklist con IA (Texto o Voz)</h2>
+          <button type="button" className="pn-ico pn-ico--chico" onClick={cerrarSeguro} aria-label="Cerrar"><FiX aria-hidden="true" /></button>
         </div>
 
         <div className="np-modal__cuerpo">
           {err && <p className="ld-error" role="alert">{err}</p>}
 
+          {/* Barra de dictado por voz y subida de notas de voz */}
+          <div className={`np-voz-bar${grabando ? ' is-grabando' : ''}`}>
+            <div className="np-voz-bar__info">
+              {grabando ? (
+                <>
+                  <span className="np-voz-dot" aria-hidden="true" />
+                  <b>Escuchando…</b>
+                  <span className="np-voz-tiempo">{fmtSegundos(segundos)}</span>
+                </>
+              ) : (
+                <>
+                  <FiMic aria-hidden="true" style={{ flex: 'none', fontSize: '1.05rem', color: 'var(--electric)' }} />
+                  <span><b>Dicta por voz</b> lo que acordaron o sube una nota de voz de WhatsApp y la IA saca cada tarea sola.</span>
+                </>
+              )}
+            </div>
+
+            <div className="np-voz-bar__btns">
+              {grabando ? (
+                <>
+                  <button type="button" className="ld-btn" onClick={cancelarGrabacion}>Cancelar</button>
+                  <button type="button" className="np-btn-voz is-grabando" onClick={detenerYExtraer}>
+                    <FiSquare aria-hidden="true" /> Detener y extraer tareas
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button type="button" className="np-btn-voz" disabled={analizando} onClick={iniciarGrabacion}>
+                    <FiMic aria-hidden="true" /> Grabar con mi voz
+                  </button>
+                  <button type="button" className="np-btn-audio-up" disabled={analizando} onClick={() => inputAudioRef.current?.click()}>
+                    <FiUpload aria-hidden="true" /> Subir audio
+                  </button>
+                  <input
+                    ref={inputAudioRef}
+                    type="file"
+                    accept="audio/*,.ogg,.oga,.opus,.m4a,.mp3,.wav,.webm"
+                    style={{ display: 'none' }}
+                    onChange={alSubirArchivoAudio}
+                  />
+                </>
+              )}
+            </div>
+          </div>
+
           <div className="np-campo">
-            <label htmlFor="np-ia-texto">Pega las notas, resumen o transcripción de la reunión ({hoja.titulo})</label>
+            <label htmlFor="np-ia-texto">Notas o transcripción de la reunión ({hoja.titulo})</label>
             <textarea
               id="np-ia-texto"
-              rows={propuestos.length ? 4 : 7}
-              autoFocus
-              placeholder="Ej. Hoy hablamos con el cliente: quiere cambiar el color del botón de pago a verde, agregar el RIF en el recibo PDF, que el login recuerde la sesión y corregir que en iPhone se corta el título…"
+              rows={propuestos.length ? 4 : 5}
+              placeholder="Habla arriba con el micrófono o pega aquí el resumen / notas de la reunión…"
               value={texto}
               onChange={(e) => setTexto(e.target.value)}
             />
           </div>
 
           <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-            <button type="button" className="np-btn-ia" disabled={analizando || texto.trim().length < 6} onClick={analizar}>
-              <FiZap aria-hidden="true" /> {analizando ? 'Analizando con Groq IA…' : propuestos.length ? 'Volver a extraer' : 'Sacar checklist con IA'}
+            <button type="button" className="np-btn-ia" disabled={analizando || grabando || texto.trim().length < 6} onClick={analizar}>
+              <FiZap aria-hidden="true" /> {analizando ? (estadoIA || 'Procesando con Groq IA…') : propuestos.length ? 'Volver a extraer' : 'Sacar checklist del texto'}
             </button>
           </div>
 
@@ -1076,10 +1291,15 @@ function ModalExtraerIA({ hoja, existentes, cerrar, alAgregar }) {
                         checked={p.incluir}
                         onChange={(e) => setPropuestos((prev) => prev.map((x) => (x.id === p.id ? { ...x, incluir: e.target.checked } : x)))}
                       />
-                      <input
-                        type="text"
+                      <textarea
+                        rows={1}
+                        ref={(el) => autoAltura(el)}
                         value={p.texto}
-                        onChange={(e) => setPropuestos((prev) => prev.map((x) => (x.id === p.id ? { ...x, texto: e.target.value } : x)))}
+                        onChange={(e) => {
+                          autoAltura(e.currentTarget);
+                          const val = e.currentTarget.value;
+                          setPropuestos((prev) => prev.map((x) => (x.id === p.id ? { ...x, texto: val } : x)));
+                        }}
                       />
                       <button
                         type="button"
@@ -1098,7 +1318,7 @@ function ModalExtraerIA({ hoja, existentes, cerrar, alAgregar }) {
         </div>
 
         <div className="np-modal__pie">
-          <button type="button" className="ld-btn" onClick={cerrar}>Cancelar</button>
+          <button type="button" className="ld-btn" onClick={cerrarSeguro}>Cancelar</button>
           {propuestos.length > 0 && (
             <button
               type="button"
