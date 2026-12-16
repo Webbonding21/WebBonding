@@ -12,6 +12,7 @@ const DIST = resolve('dist');
 const RUTAS_ADMIN = [
   'admin',
   'admin/tareas',
+  'admin/notas',
   'admin/contratos',
   'admin/fiscal',
   'admin/finanzas',

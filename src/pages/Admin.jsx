@@ -17,12 +17,14 @@ import Contratos from '../components/admin/Contratos';
 import Fiscal from '../components/admin/Fiscal';
 import Finanzas from '../components/admin/Finanzas';
 import Tareas from '../components/admin/Tareas';
+import NotasPendientes from '../components/admin/NotasPendientes';
 import CentroNotificaciones from '../components/admin/CentroNotificaciones';
 import PaletaComandos from '../components/admin/PaletaComandos';
 import PanelLeads from '../components/leads/PanelLeads';
 import { GRUPOS, ROLES, SECCIONES, seccionDe } from '../components/admin/secciones';
 import { DEMO, leadsNuevos, resumenContenido } from '../components/admin/datos';
 import { resumenTareas } from '../lib/tareas';
+import { resumenNotas } from '../lib/notas';
 import { accesoDe } from '../lib/equipo';
 import {
   activarPush, asegurarSuscripcionPush, esIOS, esStandalone, listarNotificaciones, obtenerEstadoPush, registrarSW,
@@ -136,10 +138,12 @@ function Panel({ sesion, acceso, recargarAcceso, tema, alternarTema }) {
   const venta = puedeVer('leads');
   const veWeb = SECCIONES.some((s) => s.grupo === 'web' && puedeVer(s.id));
   const veTareas = puedeVer('tareas');
+  const veNotas = puedeVer('notas') || veTareas;
 
   const [resumen, setResumen] = useState(null);
   const [nuevos, setNuevos] = useState(null);
   const [tareasRes, setTareasRes] = useState(null);
+  const [notasRes, setNotasRes] = useState(null);
   const [noLeidas, setNoLeidas] = useState(0);
   const [notisAbiertas, setNotisAbiertas] = useState(false);
   const [paletaAbierta, setPaletaAbierta] = useState(false);
@@ -245,8 +249,9 @@ function Panel({ sesion, acceso, recargarAcceso, tema, alternarTema }) {
     if (veWeb) resumenContenido().then(setResumen).catch(() => setResumen((r) => r ?? {}));
     if (venta) leadsNuevos().then(setNuevos).catch(() => {});
     if (veTareas) resumenTareas().then(setTareasRes).catch(() => {});
+    if (veNotas) resumenNotas().then(setNotasRes).catch(() => {});
     listarNotificaciones(10).then((r) => setNoLeidas(r.no_leidas ?? 0)).catch(() => {});
-  }, [veWeb, venta, veTareas]);
+  }, [veWeb, venta, veTareas, veNotas]);
 
   useEffect(() => { refrescar(); }, [refrescar]);
   useEffect(() => {
@@ -320,7 +325,7 @@ function Panel({ sesion, acceso, recargarAcceso, tema, alternarTema }) {
         <nav className="pn-nav">
           {mias.filter((s) => !s.grupo).map((s) => (
             <ItemMenu key={s.id} s={s} activo={s.id === seccion.id}
-              numero={s.id === 'tareas' ? tareasRes?.pendientes : null}
+              numero={s.id === 'tareas' ? tareasRes?.pendientes : s.id === 'notas' ? notasRes?.pendientes : null}
               urgente={s.id === 'tareas' && (tareasRes?.vencidas ?? 0) > 0} />
           ))}
           {GRUPOS.map((g) => {
@@ -384,7 +389,7 @@ function Panel({ sesion, acceso, recargarAcceso, tema, alternarTema }) {
           </div>
         </header>
 
-        <main className={`pn-main${seccion.vista === 'tareas' || seccion.vista === 'fiscal' || seccion.vista === 'finanzas' ? ' pn-main--ancho' : ''}`} key={seccion.id}>
+        <main className={`pn-main${seccion.vista === 'tareas' || seccion.vista === 'notas' || seccion.vista === 'fiscal' || seccion.vista === 'finanzas' ? ' pn-main--ancho' : ''}`} key={seccion.id}>
           {pushEstado && !pushEstado.suscrito && !bannerPushCerrado && (pushEstado.soportado || pushEstado.necesitaInstalarIOS) && (
             <div className={`pn-push-banner${pushEstado.permiso === 'denied' ? ' is-warn' : ''}`} role="region" aria-label="Activar notificaciones Push">
               <div className="pn-push-banner__izq">
@@ -431,7 +436,8 @@ function Panel({ sesion, acceso, recargarAcceso, tema, alternarTema }) {
             </div>
           ) : seccion.vista === 'inicio' ? <Inicio acceso={acceso} resumen={resumen} tareasResumen={tareasRes} aqui={aqui} />
             : seccion.vista === 'tareas' ? <Tareas yo={sesion.user?.id} alCambiar={refrescar} />
-              : seccion.vista === 'leads' ? <PanelLeads rol={rol} alCambiar={refrescar} />
+              : seccion.vista === 'notas' ? <NotasPendientes alCambiar={refrescar} />
+                : seccion.vista === 'leads' ? <PanelLeads rol={rol} alCambiar={refrescar} />
                 : seccion.vista === 'equipo' ? <Equipo yo={sesion.user?.id} alCambiarRoles={recargarAcceso} />
                   : seccion.vista === 'contratos' ? <Contratos />
                     : seccion.vista === 'fiscal' ? <Fiscal />

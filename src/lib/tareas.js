@@ -9,11 +9,11 @@ const ANON = import.meta.env.VITE_R4_SUPABASE_ANON_KEY;
 // ── Datos demo en memoria (?demo en desarrollo) ─────────────────────────────────────────────────────────────
 const DEMO_ROLES = [
   { codigo: 'admin', nombre: 'Administrador', descripcion: 'Acceso total al panel.', color: '#2E37FF', sistema: true, usuarios: 1,
-    secciones: ['inicio', 'tareas', 'portafolio', 'apps', 'proyectos', 'planes', 'servicios', 'preguntas', 'cifras', 'palabras', 'pilares', 'pasos', 'leads', 'catalogo', 'contratos', 'fiscal', 'cotizador', 'equipo', 'r4'] },
-  { codigo: 'ventas', nombre: 'Ventas', descripcion: 'Tareas, leads, cotizador y R4.', color: '#15803D', sistema: true, usuarios: 1,
-    secciones: ['inicio', 'tareas', 'leads', 'cotizador', 'r4'] },
-  { codigo: 'lectura', nombre: 'Solo lectura', descripcion: 'Tareas y cuentas R4.', color: '#6B7280', sistema: true, usuarios: 1,
-    secciones: ['inicio', 'tareas', 'r4'] },
+    secciones: ['inicio', 'tareas', 'notas', 'portafolio', 'apps', 'proyectos', 'planes', 'servicios', 'preguntas', 'cifras', 'palabras', 'pilares', 'pasos', 'leads', 'catalogo', 'contratos', 'fiscal', 'finanzas', 'cotizador', 'equipo', 'r4'] },
+  { codigo: 'ventas', nombre: 'Ventas', descripcion: 'Tareas, notas, leads, cotizador y R4.', color: '#15803D', sistema: true, usuarios: 1,
+    secciones: ['inicio', 'tareas', 'notas', 'leads', 'cotizador', 'r4'] },
+  { codigo: 'lectura', nombre: 'Solo lectura', descripcion: 'Tareas, notas y cuentas R4.', color: '#6B7280', sistema: true, usuarios: 1,
+    secciones: ['inicio', 'tareas', 'notas', 'r4'] },
 ];
 const DEMO_MIEMBROS = [
   { id: 'demo', nombre: 'Williams Briceño', correo: 'demo@ejemplo.com', rol: 'admin', rol_nombre: 'Administrador', rol_color: '#2E37FF' },

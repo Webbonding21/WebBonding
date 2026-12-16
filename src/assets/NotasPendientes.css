@@ -1,0 +1,944 @@
+/* ============================================================================
+   WEB BONDING — Notas Pendientes (/admin/notas) · Prefijo estrictamente np- (nunca ad-)
+   Hoja infinita estilo bloc de notas + checklist con Enter + IA Groq + enlace compartible
+   Soporta modo claro y modo oscuro oficial ([data-wb-tema="oscuro"]).
+   ============================================================================ */
+
+.np-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-height: calc(100vh - 88px);
+}
+
+/* Cabecera superior */
+.np-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.np-head__izq {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.np-head__izq h1 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(1.38rem, 2.4vw, 1.75rem);
+  letter-spacing: -.02em;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.np-head__izq p {
+  margin: 0;
+  font-size: .86rem;
+  color: var(--ink-60);
+}
+.np-head__acc {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Grid principal 2 columnas: lista de hojas + hoja infinita abierta */
+.np-layout {
+  display: grid;
+  grid-template-columns: minmax(250px, 290px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+  flex: 1;
+}
+
+/* ── Columna izquierda: hojas de clientes ── */
+.np-lista-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--line-light);
+  border-radius: 16px;
+  background: #fff;
+  position: sticky;
+  top: 16px;
+  max-height: calc(100vh - 110px);
+}
+
+.np-buscar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 11px;
+  border: 1px solid var(--line-light);
+  border-radius: 10px;
+  background: rgba(14, 14, 17, .025);
+}
+.np-buscar svg {
+  flex: none;
+  color: var(--ink-60);
+  font-size: .95rem;
+}
+.np-buscar input {
+  width: 0;
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: 500 .86rem var(--font-body);
+  outline: none;
+}
+
+.np-hojas {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.np-hoja-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  padding: 11px 12px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: rgba(14, 14, 17, .025);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color .14s, background .14s, transform .1s;
+}
+.np-hoja-card:hover {
+  border-color: rgba(46, 55, 255, .28);
+  background: rgba(46, 55, 255, .04);
+}
+.np-hoja-card.is-activa {
+  border-color: var(--electric);
+  background: rgba(46, 55, 255, .08);
+}
+.np-hoja-card__top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.np-hoja-card__dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex: none;
+}
+.np-hoja-card__titulo {
+  font-weight: 700;
+  font-size: .9rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+.np-hoja-card__sub {
+  font-size: .76rem;
+  color: var(--ink-60);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.np-hoja-card__meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: .73rem;
+  color: var(--ink-60);
+}
+.np-hoja-card__pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 99px;
+  font-weight: 700;
+  font-size: .7rem;
+  background: rgba(46, 55, 255, .1);
+  color: var(--electric);
+}
+.np-hoja-card__pill.is-todo-listo {
+  background: rgba(21, 128, 61, .12);
+  color: #15803D;
+}
+.np-hoja-card__barra {
+  height: 4px;
+  border-radius: 99px;
+  background: rgba(14, 14, 17, .08);
+  overflow: hidden;
+}
+.np-hoja-card__barra i {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+  background: var(--electric);
+  transition: width .22s ease;
+}
+
+.np-ver-arch {
+  border: 0;
+  background: none;
+  color: var(--ink-60);
+  font: 600 .78rem var(--font-body);
+  padding: 6px 4px 0;
+  text-align: left;
+  cursor: pointer;
+}
+.np-ver-arch:hover { color: var(--electric); }
+
+/* ── Columna derecha: La Hoja Infinita (Bloc de Notas Checklist) ── */
+.np-hoja {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line-light);
+  border-radius: 18px;
+  background: #fff;
+  overflow: hidden;
+  min-height: 620px;
+}
+
+.np-hoja__barra-color {
+  height: 5px;
+  width: 100%;
+}
+
+.np-hoja__cab {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 22px 14px;
+  border-bottom: 1px solid var(--line-light);
+}
+
+.np-hoja__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.np-hoja__volver {
+  display: none;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--line-light);
+  border-radius: 9px;
+  background: none;
+  color: inherit;
+  font: 600 .8rem var(--font-body);
+  cursor: pointer;
+  margin-bottom: 4px;
+}
+
+.np-hoja__titulos {
+  flex: 1 1 240px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.np-hoja__titulo-in {
+  width: 100%;
+  border: 0;
+  background: none;
+  padding: 0;
+  color: inherit;
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: clamp(1.22rem, 2.2vw, 1.55rem);
+  letter-spacing: -.02em;
+  outline: none;
+}
+.np-hoja__titulo-in:focus {
+  text-decoration: underline;
+  text-decoration-color: rgba(46, 55, 255, .4);
+  text-underline-offset: 4px;
+}
+.np-hoja__cliente-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  font-size: .82rem;
+  color: var(--ink-60);
+}
+.np-hoja__estado-sync {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: .74rem;
+  font-weight: 600;
+  color: #15803D;
+}
+.np-hoja__estado-sync.is-guardando {
+  color: var(--electric);
+}
+
+.np-hoja__acciones {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  position: relative;
+}
+
+.np-btn-ia {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: .56em 1.05em;
+  border: 1px solid rgba(123, 47, 190, .4);
+  border-radius: 11px;
+  background: linear-gradient(120deg, #2E37FF, #7B2FBE);
+  color: #fff;
+  font: 700 .84rem var(--font-body);
+  cursor: pointer;
+  transition: transform .1s, filter .15s;
+}
+.np-btn-ia:hover { filter: brightness(1.08); }
+.np-btn-ia:active { transform: translateY(1px); }
+
+.np-btn-compartir {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: .54em .95em;
+  border: 1px solid var(--line-light);
+  border-radius: 11px;
+  background: rgba(14, 14, 17, .03);
+  color: inherit;
+  font: 600 .83rem var(--font-body);
+  cursor: pointer;
+  transition: border-color .15s, background .15s;
+}
+.np-btn-compartir:hover {
+  border-color: var(--electric);
+  background: rgba(46, 55, 255, .07);
+}
+.np-btn-compartir.is-ok {
+  border-color: #15803D;
+  background: rgba(21, 128, 61, .12);
+  color: #15803D;
+}
+
+/* Barra de progreso + filtros */
+.np-progreso-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+}
+.np-progreso {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.np-progreso__track {
+  flex: 1;
+  height: 7px;
+  border-radius: 99px;
+  background: rgba(14, 14, 17, .08);
+  overflow: hidden;
+  max-width: 240px;
+}
+.np-progreso__fill {
+  height: 100%;
+  border-radius: 99px;
+  background: linear-gradient(90deg, #2E37FF, #16a34a);
+  transition: width .25s ease;
+}
+.np-progreso__txt {
+  font-size: .78rem;
+  font-weight: 600;
+  color: var(--ink-60);
+  white-space: nowrap;
+}
+
+.np-filtros {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.np-chip {
+  padding: 5px 11px;
+  border: 1px solid var(--line-light);
+  border-radius: 99px;
+  background: none;
+  color: var(--ink-60);
+  font: 600 .78rem var(--font-body);
+  cursor: pointer;
+  transition: all .14s;
+}
+.np-chip:hover { color: inherit; border-color: rgba(46, 55, 255, .4); }
+.np-chip.is-activo {
+  background: var(--electric);
+  border-color: var(--electric);
+  color: #fff;
+}
+
+.np-buscar-hoja {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--line-light);
+  border-radius: 99px;
+  background: rgba(14, 14, 17, .02);
+  width: 170px;
+}
+.np-buscar-hoja input {
+  width: 0;
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: 500 .78rem var(--font-body);
+  outline: none;
+}
+
+/* Panel desplegable de compartir */
+.np-share-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(46, 55, 255, .28);
+  background: rgba(46, 55, 255, .05);
+  font-size: .82rem;
+}
+.np-share-bar__url {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.np-share-bar__url code {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: .74rem;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: rgba(14, 14, 17, .06);
+}
+.np-share-bar__ctrl {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.np-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  font-size: .78rem;
+  cursor: pointer;
+  user-select: none;
+}
+.np-toggle input {
+  accent-color: var(--electric);
+  width: 16px;
+  height: 16px;
+}
+
+/* ── El Bloc de Notas Checklist Infinito ── */
+.np-papel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding: 14px 22px 26px;
+}
+
+.np-pista-enter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(14, 14, 17, .03);
+  font-size: .78rem;
+  color: var(--ink-60);
+}
+.np-pista-enter kbd {
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--line-light);
+  font-family: var(--font-mono);
+  font-size: .72rem;
+  font-weight: 700;
+  color: inherit;
+}
+
+.np-lista-items {
+  display: flex;
+  flex-direction: column;
+}
+
+.np-fila {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 10px;
+  padding: 7px 6px;
+  border-bottom: 1px dashed rgba(14, 14, 17, .09);
+  border-radius: 8px;
+  transition: background .12s;
+}
+.np-fila:hover {
+  background: rgba(46, 55, 255, .03);
+}
+.np-fila:focus-within {
+  background: rgba(46, 55, 255, .055);
+}
+.np-fila.is-hecha {
+  opacity: .72;
+}
+
+/* Cuadrito de checklist táctil */
+.np-check {
+  width: 22px;
+  height: 22px;
+  margin-top: 2px;
+  padding: 0;
+  border: 2px solid rgba(14, 14, 17, .28);
+  border-radius: 7px;
+  background: transparent;
+  color: #fff;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex: none;
+  transition: all .15s ease;
+}
+.np-check:hover {
+  border-color: var(--electric);
+  background: rgba(46, 55, 255, .08);
+}
+.np-check.is-hecha {
+  border-color: #16a34a;
+  background: #16a34a;
+  color: #fff;
+}
+.np-check svg {
+  font-size: .86rem;
+  stroke-width: 3;
+}
+
+.np-fila__cuerpo {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.np-linea-in {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  background: none;
+  padding: 2px 0;
+  margin: 0;
+  resize: none;
+  overflow: hidden;
+  color: inherit;
+  font: 500 .96rem/1.48 var(--font-body);
+  outline: none;
+  box-shadow: none;
+  display: block;
+}
+.np-linea-in:focus,
+.np-linea-in:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+.np-linea-in::placeholder {
+  color: var(--ink-60);
+  opacity: .55;
+}
+.np-fila.is-hecha .np-linea-in {
+  text-decoration: line-through;
+  text-decoration-thickness: 1.5px;
+  color: var(--ink-60);
+}
+
+.np-fila__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: .71rem;
+  color: var(--ink-60);
+}
+.np-tag-ia {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(123, 47, 190, .12);
+  color: #7B2FBE;
+  font-weight: 700;
+  font-size: .66rem;
+  letter-spacing: .03em;
+}
+
+.np-fila__acc {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  opacity: 0;
+  transition: opacity .12s;
+}
+.np-fila:hover .np-fila__acc,
+.np-fila:focus-within .np-fila__acc {
+  opacity: 1;
+}
+.np-fila__del {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--ink-60);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.np-fila__del:hover {
+  background: rgba(220, 38, 38, .12);
+  color: #dc2626;
+}
+
+/* Línea rápida al fondo para seguir escribiendo sin fin */
+.np-agregar-fin {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+  padding: 10px 6px;
+  border: 0;
+  background: none;
+  color: var(--ink-60);
+  font: 600 .9rem var(--font-body);
+  text-align: left;
+  cursor: pointer;
+  border-radius: 10px;
+}
+.np-agregar-fin:hover {
+  background: rgba(46, 55, 255, .05);
+  color: var(--electric);
+}
+
+/* ── Modales (Nueva hoja / Editar hoja / Extraer con IA Groq) ── */
+.np-velo {
+  position: fixed;
+  inset: 0;
+  z-index: 10030;
+  background: rgba(8, 8, 12, .62);
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+.np-modal {
+  width: min(640px, 100%);
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line-light);
+  border-radius: 18px;
+  background: #fff;
+  color: var(--ink);
+  overflow: hidden;
+  box-shadow: 0 32px 80px -24px rgba(0, 0, 0, .55);
+}
+.np-modal__cab {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 15px 20px;
+  border-bottom: 1px solid var(--line-light);
+}
+.np-modal__cab h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.15rem;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.np-modal__cuerpo {
+  padding: 18px 20px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.np-modal__pie {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 13px 20px;
+  border-top: 1px solid var(--line-light);
+}
+
+.np-campo {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.np-campo label {
+  font-size: .8rem;
+  font-weight: 700;
+  color: var(--ink-60);
+}
+.np-campo input,
+.np-campo textarea {
+  width: 100%;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line-light);
+  border-radius: 11px;
+  background: rgba(14, 14, 17, .02);
+  color: inherit;
+  font: 500 .92rem/1.45 var(--font-body);
+  outline: none;
+}
+.np-campo input:focus,
+.np-campo textarea:focus {
+  border-color: var(--electric);
+  box-shadow: 0 0 0 3px rgba(46, 55, 255, .14);
+}
+
+.np-colores {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.np-color-dot {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 2.5px solid transparent;
+  cursor: pointer;
+  transition: transform .12s;
+}
+.np-color-dot.is-sel {
+  border-color: var(--ink);
+  transform: scale(1.12);
+}
+
+/* Preview de ítems extraídos por IA */
+.np-ia-resumen {
+  padding: 10px 13px;
+  border-radius: 11px;
+  background: rgba(46, 55, 255, .07);
+  border: 1px solid rgba(46, 55, 255, .22);
+  font-size: .84rem;
+  line-height: 1.45;
+}
+.np-ia-lista {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.np-ia-item {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) 28px;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--line-light);
+  border-radius: 11px;
+  background: rgba(14, 14, 17, .02);
+}
+.np-ia-item input[type="checkbox"] {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--electric);
+  cursor: pointer;
+}
+.np-ia-item input[type="text"] {
+  width: 0;
+  min-width: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: 500 .88rem var(--font-body);
+  outline: none;
+}
+
+.np-vacio {
+  padding: 46px 20px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink-60);
+}
+.np-vacio b {
+  font-size: 1rem;
+  color: inherit;
+}
+
+/* ── Modo Oscuro Oficial Web Bonding ── */
+[data-wb-tema="oscuro"] .np-lista-panel,
+[data-wb-tema="oscuro"] .np-hoja,
+[data-wb-tema="oscuro"] .np-modal {
+  background: #15161D;
+  border-color: rgba(243, 239, 230, .12);
+  color: #F3EFE6;
+}
+[data-wb-tema="oscuro"] .np-head__izq p,
+[data-wb-tema="oscuro"] .np-hoja-card__sub,
+[data-wb-tema="oscuro"] .np-hoja-card__meta,
+[data-wb-tema="oscuro"] .np-hoja__cliente-row,
+[data-wb-tema="oscuro"] .np-progreso__txt,
+[data-wb-tema="oscuro"] .np-pista-enter,
+[data-wb-tema="oscuro"] .np-fila__meta,
+[data-wb-tema="oscuro"] .np-campo label,
+[data-wb-tema="oscuro"] .np-vacio,
+[data-wb-tema="oscuro"] .np-chip,
+[data-wb-tema="oscuro"] .np-ver-arch {
+  color: rgba(243, 239, 230, .62);
+}
+[data-wb-tema="oscuro"] .np-buscar,
+[data-wb-tema="oscuro"] .np-buscar-hoja,
+[data-wb-tema="oscuro"] .np-hoja-card,
+[data-wb-tema="oscuro"] .np-pista-enter,
+[data-wb-tema="oscuro"] .np-campo input,
+[data-wb-tema="oscuro"] .np-campo textarea,
+[data-wb-tema="oscuro"] .np-ia-item {
+  background: rgba(243, 239, 230, .04);
+  border-color: rgba(243, 239, 230, .12);
+}
+[data-wb-tema="oscuro"] .np-hoja-card.is-activa {
+  background: rgba(46, 55, 255, .2);
+  border-color: #6B74FF;
+}
+[data-wb-tema="oscuro"] .np-hoja-card__pill {
+  background: rgba(107, 116, 255, .22);
+  color: #B4BAFF;
+}
+[data-wb-tema="oscuro"] .np-hoja-card__pill.is-todo-listo {
+  background: rgba(200, 242, 58, .18);
+  color: #C8F23A;
+}
+[data-wb-tema="oscuro"] .np-hoja-card__barra,
+[data-wb-tema="oscuro"] .np-progreso__track {
+  background: rgba(243, 239, 230, .1);
+}
+[data-wb-tema="oscuro"] .np-hoja__cab,
+[data-wb-tema="oscuro"] .np-modal__cab,
+[data-wb-tema="oscuro"] .np-modal__pie {
+  border-color: rgba(243, 239, 230, .1);
+}
+[data-wb-tema="oscuro"] .np-fila {
+  border-bottom-color: rgba(243, 239, 230, .09);
+}
+[data-wb-tema="oscuro"] .np-fila:hover {
+  background: rgba(243, 239, 230, .035);
+}
+[data-wb-tema="oscuro"] .np-check {
+  border-color: rgba(243, 239, 230, .35);
+}
+[data-wb-tema="oscuro"] .np-check.is-hecha {
+  border-color: #C8F23A;
+  background: #C8F23A;
+  color: #0E0E11;
+}
+[data-wb-tema="oscuro"] .np-fila.is-hecha .np-linea-in {
+  color: rgba(243, 239, 230, .48);
+}
+[data-wb-tema="oscuro"] .np-tag-ia {
+  background: rgba(168, 100, 240, .24);
+  color: #D7B4FF;
+}
+[data-wb-tema="oscuro"] .np-btn-compartir {
+  background: rgba(243, 239, 230, .06);
+  border-color: rgba(243, 239, 230, .15);
+  color: #F3EFE6;
+}
+[data-wb-tema="oscuro"] .np-btn-compartir.is-ok {
+  border-color: rgba(200, 242, 58, .5);
+  background: rgba(200, 242, 58, .15);
+  color: #C8F23A;
+}
+[data-wb-tema="oscuro"] .np-share-bar {
+  background: rgba(46, 55, 255, .14);
+  border-color: rgba(107, 116, 255, .36);
+}
+[data-wb-tema="oscuro"] .np-share-bar__url code {
+  background: rgba(0, 0, 0, .35);
+  color: #F3EFE6;
+}
+[data-wb-tema="oscuro"] .np-hoja__estado-sync { color: #C8F23A; }
+[data-wb-tema="oscuro"] .np-hoja__estado-sync.is-guardando { color: #9DA4FF; }
+[data-wb-tema="oscuro"] .np-color-dot.is-sel { border-color: #F3EFE6; }
+[data-wb-tema="oscuro"] .np-ia-resumen {
+  background: rgba(46, 55, 255, .18);
+  border-color: rgba(107, 116, 255, .36);
+}
+
+/* ── Móvil (<= 880px): alterna entre lista de hojas y la hoja abierta ── */
+@media (max-width: 880px) {
+  .np-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .np-lista-panel {
+    position: static;
+    max-height: none;
+  }
+  .np-layout.is-detalle .np-lista-panel {
+    display: none;
+  }
+  .np-layout:not(.is-detalle) .np-hoja {
+    display: none;
+  }
+  .np-hoja__volver {
+    display: inline-flex;
+  }
+  .np-hoja__cab,
+  .np-papel {
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+  .np-fila__acc {
+    opacity: 1;
+  }
+  .np-buscar-hoja {
+    width: 100%;
+  }
+}

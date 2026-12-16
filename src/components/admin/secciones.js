@@ -9,7 +9,7 @@
 // Tipos: texto · largo · numero · opciones · si_no · lista · color · imagen · capturas · enlaces · instagram · etiqueta ·
 // portada · codigo.
 import {
-  FiAward, FiBarChart2, FiBriefcase, FiColumns, FiCreditCard, FiDollarSign, FiFileText, FiFilm, FiHelpCircle, FiHome, FiInbox, FiLayers, FiPackage, FiPenTool,
+  FiAward, FiBarChart2, FiBriefcase, FiCheckSquare, FiColumns, FiCreditCard, FiDollarSign, FiFileText, FiFilm, FiHelpCircle, FiHome, FiInbox, FiLayers, FiPackage, FiPenTool,
   FiPercent, FiSmartphone, FiTag, FiTrendingUp, FiType, FiUsers,
 } from 'react-icons/fi';
 import { CATEGORIES, TIERS } from '../../data/catalog';
@@ -34,6 +34,9 @@ export const SECCIONES = [
   },
   {
     id: 'tareas', nombre: 'Tareas', icono: FiColumns, vista: 'tareas', roles: ['admin', 'ventas', 'lectura'],
+  },
+  {
+    id: 'notas', nombre: 'Notas Pendientes', icono: FiCheckSquare, vista: 'notas', roles: ['admin', 'ventas', 'lectura'],
   },
 
   // ── La web ──

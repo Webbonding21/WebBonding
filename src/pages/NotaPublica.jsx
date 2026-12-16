@@ -1,0 +1,160 @@
+// src/pages/NotaPublica.jsx
+// Hoja pública compartible de «Notas Pendientes» para clientes (/notas/:token).
+// Solo lectura, acceso por token único, sin login, muestra el checklist vivo y progreso en tiempo real.
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Helmet } from 'react-helmet-async';
+import { useParams } from 'react-router-dom';
+import { FiCheck, FiCheckCircle, FiClock, FiRefreshCw } from 'react-icons/fi';
+import { verNotaPublica } from '../lib/notas';
+import '../assets/NotaPublica.css';
+
+const fmtFecha = (iso) => {
+  if (!iso) return '';
+  try {
+    return new Intl.DateTimeFormat('es-VE', { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(iso));
+  } catch {
+    return '';
+  }
+};
+
+export default function NotaPublica() {
+  const { token = '' } = useParams();
+  const [datos, setDatos] = useState(null);
+  const [cargando, setCargando] = useState(true);
+  const [refrescando, setRefrescando] = useState(false);
+  const [error, setError] = useState('');
+  const [filtro, setFiltro] = useState('todos'); // todos | pendientes | listos
+
+  const cargar = useCallback(async (silencioso = false) => {
+    if (silencioso) setRefrescando(true); else setCargando(true);
+    setError('');
+    try {
+      const r = await verNotaPublica(token);
+      setDatos(r);
+    } catch {
+      setError('No se pudo cargar esta hoja de seguimiento. Revisa tu conexión e intenta de nuevo.');
+    } finally {
+      setCargando(false);
+      setRefrescando(false);
+    }
+  }, [token]);
+
+  useEffect(() => { cargar(false); }, [cargar]);
+
+  const hoja = datos?.hoja ?? null;
+  const items = useMemo(() => datos?.items ?? [], [datos]);
+
+  const stats = useMemo(() => {
+    const total = items.length;
+    const hechos = items.filter((i) => i.hecha).length;
+    const pendientes = total - hechos;
+    const pct = total ? Math.round((hechos / total) * 100) : 0;
+    return { total, hechos, pendientes, pct };
+  }, [items]);
+
+  const visibles = useMemo(() => items.filter((i) => {
+    if (filtro === 'pendientes') return !i.hecha;
+    if (filtro === 'listos') return i.hecha;
+    return true;
+  }), [items, filtro]);
+
+  return (
+    <div className="npp-pagina">
+      <Helmet>
+        <title>{hoja ? `${hoja.titulo} · Seguimiento Web Bonding` : 'Seguimiento de pendientes · Web Bonding'}</title>
+        <meta name="robots" content="noindex, nofollow" />
+      </Helmet>
+
+      <header className="npp-top">
+        <a href="https://webbonding.net" className="npp-marca" target="_blank" rel="noopener noreferrer">
+          <img src="/logoenblanco.png" alt="" />
+          <span><b>Web Bonding</b> · Seguimiento en vivo</span>
+        </a>
+        {hoja && (
+          <button type="button" className="npp-refresh" onClick={() => cargar(true)} disabled={refrescando}>
+            <FiRefreshCw className={refrescando ? 'npp-girar' : ''} aria-hidden="true" />
+            <span>{refrescando ? 'Actualizando…' : 'Actualizar'}</span>
+          </button>
+        )}
+      </header>
+
+      <main className="npp-main">
+        {cargando ? (
+          <div className="npp-card npp-estado">Cargando hoja de pendientes…</div>
+        ) : error ? (
+          <div className="npp-card npp-estado">
+            <p>{error}</p>
+            <button type="button" className="npp-btn" onClick={() => cargar(false)}>Reintentar</button>
+          </div>
+        ) : !datos?.encontrada || !hoja ? (
+          <div className="npp-card npp-estado">
+            <h1>Enlace no disponible</h1>
+            <p>Esta hoja de seguimiento no existe o fue desactivada por el equipo de Web Bonding.</p>
+          </div>
+        ) : (
+          <article className="npp-card">
+            <div className="npp-barra" style={{ background: hoja.color || '#2E37FF' }} />
+
+            <div className="npp-cab">
+              <div className="npp-cab__meta">
+                <span className="npp-badge">Hoja viva de acuerdos y avances</span>
+                {hoja.updated_at && <span className="npp-fecha">Actualizado: {fmtFecha(hoja.updated_at)}</span>}
+              </div>
+              <h1>{hoja.titulo}</h1>
+              {hoja.cliente && <p className="npp-cli">{hoja.cliente}</p>}
+              {hoja.descripcion && <p className="npp-desc">{hoja.descripcion}</p>}
+
+              <div className="npp-prog">
+                <div className="npp-prog__top">
+                  <span>Progreso general</span>
+                  <b>{stats.hechos} de {stats.total} listos ({stats.pct} %)</b>
+                </div>
+                <div className="npp-prog__track">
+                  <div className="npp-prog__fill" style={{ width: `${stats.pct}%` }} />
+                </div>
+              </div>
+
+              <div className="npp-filtros">
+                <button type="button" className={`npp-chip${filtro === 'todos' ? ' is-activo' : ''}`} onClick={() => setFiltro('todos')}>
+                  Todos ({stats.total})
+                </button>
+                <button type="button" className={`npp-chip${filtro === 'pendientes' ? ' is-activo' : ''}`} onClick={() => setFiltro('pendientes')}>
+                  <FiClock aria-hidden="true" /> Pendientes ({stats.pendientes})
+                </button>
+                <button type="button" className={`npp-chip${filtro === 'listos' ? ' is-activo' : ''}`} onClick={() => setFiltro('listos')}>
+                  <FiCheckCircle aria-hidden="true" /> Listos ({stats.hechos})
+                </button>
+              </div>
+            </div>
+
+            <div className="npp-lista">
+              {!visibles.length ? (
+                <p className="npp-vacio">
+                  {filtro === 'pendientes' && stats.total > 0
+                    ? '¡Todo está completado por ahora!'
+                    : 'Aún no hay puntos registrados en esta vista.'}
+                </p>
+              ) : visibles.map((item) => (
+                <div key={item.id} className={`npp-item${item.hecha ? ' is-hecha' : ''}`}>
+                  <span className={`npp-box${item.hecha ? ' is-hecha' : ''}`} aria-hidden="true">
+                    {item.hecha && <FiCheck />}
+                  </span>
+                  <div className="npp-item__txt">
+                    <p>{item.texto}</p>
+                    {item.hecha && item.hecha_en && (
+                      <small>Completado el {fmtFecha(item.hecha_en)}</small>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </article>
+        )}
+      </main>
+
+      <footer className="npp-pie">
+        Web Bonding, C.A. · RIF J-50804362-6 · Hoja de seguimiento en tiempo real
+      </footer>
+    </div>
+  );
+}

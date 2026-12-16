@@ -1,0 +1,1116 @@
+/* eslint-disable react/prop-types */
+// src/components/admin/NotasPendientes.jsx
+// Módulo «Notas Pendientes» (/admin/notas): bloc de notas infinito por cliente/proyecto con checklist en vivo.
+// - Enter en cualquier línea crea automáticamente el siguiente cuadrito de checklist debajo (sin lag, con orden fraccional).
+// - Backspace en línea vacía elimina la línea y vuelve a la anterior; ↑/↓ navegan; pegar múltiples líneas crea varios ítems.
+// - Extracción automática desde notas de reunión con IA Groq (Edge Function notas-ia → openai/gpt-oss-120b).
+// - Enlace público compartible de solo lectura (/notas/:token) para que el cliente vea el progreso en vivo.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  FiArchive, FiArrowLeft, FiCheck, FiCheckSquare, FiCopy, FiEdit2, FiExternalLink, FiLink2, FiPlus,
+  FiRefreshCw, FiSearch, FiShare2, FiTrash2, FiX, FiZap,
+} from 'react-icons/fi';
+import {
+  actualizarItemNota, borrarHojaNota, borrarItemNota, crearItemNota, crearItemsLoteNota,
+  extraerChecklistConIA, guardarHojaNota, listarHojasNotas, obtenerHojaNota, regenerarTokenNota,
+  urlPublicaNota,
+} from '../../lib/notas';
+import '../../assets/NotasPendientes.css';
+
+const COLORES = ['#2E37FF', '#7B2FBE', '#16A34A', '#D97706', '#FF5A3C', '#0891B2', '#DB2777'];
+
+const fmtFechaCorta = (iso) => {
+  if (!iso) return '';
+  try {
+    return new Intl.DateTimeFormat('es-VE', { day: 'numeric', month: 'short' }).format(new Date(iso));
+  } catch {
+    return '';
+  }
+};
+
+function autoAltura(el) {
+  if (!el) return;
+  el.style.height = 'auto';
+  el.style.height = `${el.scrollHeight}px`;
+}
+
+export default function NotasPendientes({ alCambiar }) {
+  const [hojas, setHojas] = useState([]);
+  const [cargandoLista, setCargandoLista] = useState(true);
+  const [activaId, setActivaId] = useState(null);
+  const [hoja, setHoja] = useState(null);
+  const [items, setItems] = useState([]);
+  const [cargandoHoja, setCargandoHoja] = useState(false);
+  const [error, setError] = useState('');
+  const [guardando, setGuardando] = useState(false);
+
+  // Navegación / filtros
+  const [movilDetalle, setMovilDetalle] = useState(false);
+  const [busqLista, setBusqLista] = useState('');
+  const [verArchivadas, setVerArchivadas] = useState(false);
+  const [filtro, setFiltro] = useState('todos'); // todos | pendientes | listos
+  const [busqHoja, setBusqHoja] = useState('');
+
+  // Compartir & Modales
+  const [compartirAbierto, setCompartirAbierto] = useState(false);
+  const [copiado, setCopiado] = useState(false);
+  const [modalHoja, setModalHoja] = useState(null); // null | { modo: 'crear' | 'editar', hoja? }
+  const [modalIA, setModalIA] = useState(false);
+
+  // Refs para experiencia instantánea estilo Apple Notes / Notion sin perder teclas
+  const inputsRef = useRef(new Map());
+  const focoPendienteRef = useRef(null); // { id, pos: 'inicio' | 'fin' }
+  const timersTextoRef = useRef(new Map());
+  const promesasCreacionRef = useRef(new Map()); // tempId -> Promise<realId>
+  const tempARealRef = useRef(new Map()); // tempId -> realId
+  const tituloTimerRef = useRef(null);
+
+  const resolverIdReal = useCallback(async (id) => {
+    if (!String(id).startsWith('tmp-')) return id;
+    if (tempARealRef.current.has(id)) return tempARealRef.current.get(id);
+    const p = promesasCreacionRef.current.get(id);
+    if (!p) return null;
+    try {
+      return await p;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const cargarLista = useCallback(async (mantenerSeleccion = true) => {
+    try {
+      const lista = await listarHojasNotas();
+      setHojas(lista);
+      setActivaId((prev) => {
+        if (mantenerSeleccion && prev && lista.some((h) => h.id === prev)) return prev;
+        const primera = lista.find((h) => !h.archivada) ?? lista[0];
+        return primera?.id ?? null;
+      });
+    } catch (e) {
+      setError(e.message || 'No se pudieron cargar las hojas de notas.');
+    } finally {
+      setCargandoLista(false);
+    }
+  }, []);
+
+  const cargarHoja = useCallback(async (id) => {
+    if (!id) {
+      setHoja(null);
+      setItems([]);
+      return;
+    }
+    setCargandoHoja(true);
+    setError('');
+    try {
+      const res = await obtenerHojaNota(id);
+      setHoja(res.hoja);
+      setItems(res.items ?? []);
+    } catch (e) {
+      setError(e.message || 'No se pudo abrir esa hoja.');
+    } finally {
+      setCargandoHoja(false);
+    }
+  }, []);
+
+  useEffect(() => { cargarLista(false); }, [cargarLista]);
+  useEffect(() => {
+    if (activaId) {
+      cargarHoja(activaId);
+      setCompartirAbierto(false);
+      setBusqHoja('');
+    } else {
+      setHoja(null);
+      setItems([]);
+    }
+  }, [activaId, cargarHoja]);
+
+  // Auto-foco al crear una nueva línea con Enter o borrar con Backspace
+  useEffect(() => {
+    const f = focoPendienteRef.current;
+    if (!f) return;
+    const el = inputsRef.current.get(f.id);
+    if (!el) return;
+    focoPendienteRef.current = null;
+    el.focus();
+    const len = el.value.length;
+    const pos = f.pos === 'inicio' ? 0 : len;
+    try { el.setSelectionRange(pos, pos); } catch { /* noop */ }
+    autoAltura(el);
+  }, [items]);
+
+  // Ajustar altura de todos los textareas al cambiar de hoja o filtro
+  useEffect(() => {
+    inputsRef.current.forEach((el) => autoAltura(el));
+  }, [items.length, filtro, busqHoja, activaId]);
+
+  // Actualizar contadores de la hoja activa en el sidebar al vuelo
+  const sincronizarConteosSidebar = useCallback((hojaId, listaItems) => {
+    const validos = listaItems.filter((i) => i.texto.trim().length > 0);
+    const hechos = validos.filter((i) => i.hecha).length;
+    const pendientes = validos.length - hechos;
+    setHojas((prev) => prev.map((h) => (
+      h.id === hojaId
+        ? { ...h, total_items: validos.length, pendientes, hechos, updated_at: new Date().toISOString() }
+        : h
+    )));
+  }, []);
+
+  // ── Acciones sobre ítems (Bloc de Notas interactivo) ───────────────────────────────────────────────────────
+
+  const crearLinea = useCallback(async ({ despuesDeId = null, textoInicial = '', enfocar = true } = {}) => {
+    if (!hoja) return null;
+    const hojaId = hoja.id;
+    let ordenNuevo = 1000;
+    const ordenados = [...items].sort((a, b) => Number(a.orden) - Number(b.orden));
+
+    if (despuesDeId) {
+      const idx = ordenados.findIndex((x) => x.id === despuesDeId);
+      if (idx >= 0) {
+        const curOrd = Number(ordenados[idx].orden);
+        const sig = ordenados[idx + 1];
+        if (sig) {
+          const sigOrd = Number(sig.orden);
+          ordenNuevo = (sigOrd - curOrd) > 0.002 ? Number(((curOrd + sigOrd) / 2).toFixed(4)) : curOrd + 0.001;
+        } else {
+          ordenNuevo = curOrd + 1000;
+        }
+      }
+    } else if (ordenados.length) {
+      ordenNuevo = Number(ordenados[ordenados.length - 1].orden) + 1000;
+    }
+
+    const tempId = `tmp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const nuevoOpt = {
+      id: tempId,
+      _key: tempId,
+      hoja_id: hojaId,
+      orden: ordenNuevo,
+      texto: textoInicial,
+      hecha: false,
+      origen: 'manual',
+      hecha_en: null,
+      hecha_por_nombre: null,
+      created_at: new Date().toISOString(),
+    };
+
+    if (enfocar) focoPendienteRef.current = { id: tempId, pos: 'fin' };
+    setItems((prev) => {
+      const prox = [...prev, nuevoOpt].sort((a, b) => Number(a.orden) - Number(b.orden));
+      sincronizarConteosSidebar(hojaId, prox);
+      return prox;
+    });
+
+    setGuardando(true);
+    const promesa = crearItemNota({ hojaId, texto: textoInicial, orden: ordenNuevo, origen: 'manual' })
+      .then((real) => {
+        tempARealRef.current.set(tempId, real.id);
+        setItems((prev) => prev.map((it) => (
+          it.id === tempId
+            ? { ...real, _key: it._key ?? tempId, texto: it.texto, hecha: it.hecha }
+            : it
+        )));
+        // Si el usuario ya escribió algo mientras se creaba el UUID, guardarlo de una vez sin desmontar el input
+        const el = inputsRef.current.get(tempId);
+        if (el && el.value !== textoInicial) {
+          actualizarItemNota(real.id, { texto: el.value }).catch(() => {});
+        }
+        alCambiar?.();
+        return real.id;
+      })
+      .catch((e) => {
+        setError(e.message || 'No se pudo guardar la nueva línea.');
+        setItems((prev) => prev.filter((it) => it.id !== tempId));
+        throw e;
+      })
+      .finally(() => {
+        setGuardando(false);
+      });
+
+    promesasCreacionRef.current.set(tempId, promesa);
+    return tempId;
+  }, [hoja, items, sincronizarConteosSidebar, alCambiar]);
+
+  const cambiarTexto = useCallback((item, valor) => {
+    const hojaId = item.hoja_id;
+    setItems((prev) => {
+      const prox = prev.map((it) => (it.id === item.id ? { ...it, texto: valor } : it));
+      sincronizarConteosSidebar(hojaId, prox);
+      return prox;
+    });
+
+    const prevTimer = timersTextoRef.current.get(item.id);
+    if (prevTimer) clearTimeout(prevTimer);
+    const t = setTimeout(async () => {
+      timersTextoRef.current.delete(item.id);
+      const realId = await resolverIdReal(item.id);
+      if (!realId) return;
+      setGuardando(true);
+      try {
+        await actualizarItemNota(realId, { texto: valor });
+        alCambiar?.();
+      } catch (e) {
+        setError(e.message || 'No se pudo guardar el texto.');
+      } finally {
+        setGuardando(false);
+      }
+    }, 360);
+    timersTextoRef.current.set(item.id, t);
+  }, [resolverIdReal, sincronizarConteosSidebar, alCambiar]);
+
+  const guardarTextoInmediato = useCallback(async (item, valor) => {
+    const prevTimer = timersTextoRef.current.get(item.id);
+    if (prevTimer) {
+      clearTimeout(prevTimer);
+      timersTextoRef.current.delete(item.id);
+    }
+    const realId = await resolverIdReal(item.id);
+    if (!realId) return;
+    try {
+      await actualizarItemNota(realId, { texto: valor });
+    } catch { /* se reintentará al editar */ }
+  }, [resolverIdReal]);
+
+  const alternarCheck = useCallback(async (item) => {
+    const proxHecha = !item.hecha;
+    const hojaId = item.hoja_id;
+    setItems((prev) => {
+      const prox = prev.map((it) => (
+        it.id === item.id
+          ? { ...it, hecha: proxHecha, hecha_en: proxHecha ? new Date().toISOString() : null }
+          : it
+      ));
+      sincronizarConteosSidebar(hojaId, prox);
+      return prox;
+    });
+
+    const realId = await resolverIdReal(item.id);
+    if (!realId) return;
+    setGuardando(true);
+    try {
+      const act = await actualizarItemNota(realId, { hecha: proxHecha });
+      if (act) {
+        setItems((prev) => prev.map((it) => (it.id === realId ? { ...it, ...act } : it)));
+      }
+      alCambiar?.();
+    } catch (e) {
+      setError(e.message || 'No se pudo actualizar el check.');
+      setItems((prev) => prev.map((it) => (it.id === item.id ? item : it)));
+    } finally {
+      setGuardando(false);
+    }
+  }, [resolverIdReal, sincronizarConteosSidebar, alCambiar]);
+
+  const eliminarLinea = useCallback(async (item, enfocarAnteriorId = null) => {
+    const hojaId = item.hoja_id;
+    const prevTimer = timersTextoRef.current.get(item.id);
+    if (prevTimer) {
+      clearTimeout(prevTimer);
+      timersTextoRef.current.delete(item.id);
+    }
+    if (enfocarAnteriorId) {
+      focoPendienteRef.current = { id: enfocarAnteriorId, pos: 'fin' };
+    }
+    setItems((prev) => {
+      const prox = prev.filter((it) => it.id !== item.id);
+      sincronizarConteosSidebar(hojaId, prox);
+      return prox;
+    });
+
+    const realId = await resolverIdReal(item.id);
+    if (!realId) return;
+    setGuardando(true);
+    try {
+      await borrarItemNota(realId);
+      alCambiar?.();
+    } catch (e) {
+      setError(e.message || 'No se pudo borrar la línea.');
+      cargarHoja(hojaId);
+    } finally {
+      setGuardando(false);
+    }
+  }, [resolverIdReal, sincronizarConteosSidebar, alCambiar, cargarHoja]);
+
+  const itemsVisibles = useMemo(() => {
+    const q = busqHoja.trim().toLowerCase();
+    return [...items]
+      .sort((a, b) => Number(a.orden) - Number(b.orden))
+      .filter((it) => {
+        if (filtro === 'pendientes' && it.hecha) return false;
+        if (filtro === 'listos' && !it.hecha) return false;
+        if (q && !it.texto.toLowerCase().includes(q)) return false;
+        return true;
+      });
+  }, [items, filtro, busqHoja]);
+
+  const alTeclaLinea = useCallback((e, item, idxVisible) => {
+    // Enter sin Shift -> crea automáticamente un nuevo cuadrito de checklist debajo y enfoca
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      const val = e.currentTarget.value;
+      const start = e.currentTarget.selectionStart ?? val.length;
+      const end = e.currentTarget.selectionEnd ?? val.length;
+      const antes = val.slice(0, start);
+      const despues = val.slice(end);
+      if (despues.length > 0) {
+        cambiarTexto(item, antes);
+        guardarTextoInmediato(item, antes);
+      } else {
+        guardarTextoInmediato(item, val);
+      }
+      // Si el filtro estaba en «Listos», volver a «Todos» para que la nueva línea vacía se vea al instante
+      if (filtro === 'listos') setFiltro('todos');
+      crearLinea({ despuesDeId: item.id, textoInicial: despues, enfocar: true });
+      return;
+    }
+
+    // Backspace en línea vacía -> elimina esta línea y vuelve a la anterior
+    if (e.key === 'Backspace' && e.currentTarget.value === '' && items.length > 1) {
+      e.preventDefault();
+      const anterior = itemsVisibles[idxVisible - 1] ?? itemsVisibles[idxVisible + 1];
+      eliminarLinea(item, anterior ? (anterior._key || anterior.id) : null);
+      return;
+    }
+
+    // Flecha arriba / abajo para moverse como bloc de notas
+    if (e.key === 'ArrowUp' && idxVisible > 0 && e.currentTarget.selectionStart === 0) {
+      const ant = itemsVisibles[idxVisible - 1];
+      const el = inputsRef.current.get(ant._key || ant.id);
+      if (el) {
+        e.preventDefault();
+        el.focus();
+        try { el.setSelectionRange(el.value.length, el.value.length); } catch { /* noop */ }
+      }
+    } else if (e.key === 'ArrowDown' && idxVisible < itemsVisibles.length - 1
+      && e.currentTarget.selectionStart === e.currentTarget.value.length) {
+      const sig = itemsVisibles[idxVisible + 1];
+      const el = inputsRef.current.get(sig._key || sig.id);
+      if (el) {
+        e.preventDefault();
+        el.focus();
+        try { el.setSelectionRange(0, 0); } catch { /* noop */ }
+      }
+    }
+  }, [items.length, itemsVisibles, filtro, cambiarTexto, guardarTextoInmediato, crearLinea, eliminarLinea]);
+
+  // Pegar múltiples líneas separadas por salto de línea -> convierte cada línea en su propio cuadrito de checklist
+  const alPegarLinea = useCallback(async (e, item) => {
+    const txt = e.clipboardData?.getData('text/plain') ?? '';
+    if (!txt.includes('\n')) return;
+    const lineas = txt
+      .split(/\r?\n/)
+      .map((l) => l.replace(/^\s*(?:[-*•▪☐☑✅]\s*|\[\s*[xX ]?\s*\]\s*|\d+[.)]\s*)/, '').trim())
+      .filter(Boolean);
+    if (lineas.length <= 1) return;
+    e.preventDefault();
+    const primera = item.texto.trim() ? `${item.texto.trim()} ${lineas[0]}` : lineas[0];
+    cambiarTexto(item, primera);
+    guardarTextoInmediato(item, primera);
+    setGuardando(true);
+    try {
+      const nuevos = await crearItemsLoteNota({ hojaId: item.hoja_id, textos: lineas.slice(1), origen: 'manual' });
+      setItems((prev) => {
+        const prox = [...prev, ...nuevos].sort((a, b) => Number(a.orden) - Number(b.orden));
+        sincronizarConteosSidebar(item.hoja_id, prox);
+        return prox;
+      });
+      alCambiar?.();
+    } catch (err) {
+      setError(err.message || 'No se pudieron pegar las líneas.');
+    } finally {
+      setGuardando(false);
+    }
+  }, [cambiarTexto, guardarTextoInmediato, sincronizarConteosSidebar, alCambiar]);
+
+  // ── Edición inline del título de la hoja ───────────────────────────────────────────────────────────────────
+  const editarTituloInline = (nuevoTitulo) => {
+    if (!hoja) return;
+    setHoja((h) => ({ ...h, titulo: nuevoTitulo }));
+    setHojas((prev) => prev.map((h) => (h.id === hoja.id ? { ...h, titulo: nuevoTitulo } : h)));
+    if (tituloTimerRef.current) clearTimeout(tituloTimerRef.current);
+    tituloTimerRef.current = setTimeout(async () => {
+      const limpio = nuevoTitulo.trim();
+      if (!limpio) return;
+      try {
+        await guardarHojaNota(hoja.id, { titulo: limpio });
+      } catch { /* noop */ }
+    }, 500);
+  };
+
+  // ── Compartir / Copiar enlace público ──────────────────────────────────────────────────────────────────────
+  const copiarEnlace = async () => {
+    if (!hoja?.token_publico) return;
+    const url = urlPublicaNota(hoja.token_publico);
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiado(true);
+      setTimeout(() => setCopiado(false), 2200);
+    } catch {
+      setCompartirAbierto(true);
+    }
+  };
+
+  const alternarCompartida = async (valor) => {
+    if (!hoja) return;
+    setHoja((h) => ({ ...h, compartida: valor }));
+    try {
+      await guardarHojaNota(hoja.id, { titulo: hoja.titulo, compartida: valor });
+      setHojas((prev) => prev.map((h) => (h.id === hoja.id ? { ...h, compartida: valor } : h)));
+    } catch (e) {
+      setError(e.message || 'No se pudo actualizar el enlace.');
+    }
+  };
+
+  const regenerarEnlace = async () => {
+    if (!hoja) return;
+    if (!window.confirm('¿Generar un enlace nuevo? El enlace anterior dejará de funcionar para el cliente.')) return;
+    try {
+      const nuevoTok = await regenerarTokenNota(hoja.id);
+      setHoja((h) => ({ ...h, token_publico: nuevoTok }));
+      setHojas((prev) => prev.map((h) => (h.id === hoja.id ? { ...h, token_publico: nuevoTok } : h)));
+    } catch (e) {
+      setError(e.message || 'No se pudo regenerar el enlace.');
+    }
+  };
+
+  // ── Crear / editar / archivar / borrar hoja ────────────────────────────────────────────────────────────────
+  const guardarModalHoja = async (datos) => {
+    const editando = modalHoja?.modo === 'editar' ? modalHoja.hoja : null;
+    const res = await guardarHojaNota(editando?.id ?? null, datos);
+    if (!editando) {
+      // Crear primera línea vacía lista para escribir de una vez
+      const primerItem = await crearItemNota({ hojaId: res.id, texto: '', orden: 1000, origen: 'manual' });
+      await cargarLista(false);
+      setActivaId(res.id);
+      setHoja(res);
+      setItems([primerItem]);
+      setMovilDetalle(true);
+      focoPendienteRef.current = { id: primerItem.id, pos: 'fin' };
+    } else {
+      setHoja(res);
+      await cargarLista(true);
+    }
+    setModalHoja(null);
+    alCambiar?.();
+  };
+
+  const archivarOBorrarHoja = async (modo) => {
+    if (!hoja) return;
+    if (modo === 'archivar') {
+      const prox = !hoja.archivada;
+      await guardarHojaNota(hoja.id, { titulo: hoja.titulo, archivada: prox });
+      await cargarLista(false);
+      setModalHoja(null);
+      alCambiar?.();
+      return;
+    }
+    if (!window.confirm(`¿Borrar definitivamente la hoja «${hoja.titulo}» y todos sus pendientes?`)) return;
+    await borrarHojaNota(hoja.id);
+    setModalHoja(null);
+    setMovilDetalle(false);
+    await cargarLista(false);
+    alCambiar?.();
+  };
+
+  // ── Agregar ítems extraídos con IA Groq ────────────────────────────────────────────────────────────────────
+  const agregarDesdeIA = async (textos) => {
+    if (!hoja || !textos.length) return;
+    setGuardando(true);
+    try {
+      const nuevos = await crearItemsLoteNota({ hojaId: hoja.id, textos, origen: 'ia' });
+      setItems((prev) => {
+        // Quitar línea vacía solitaria si la hoja estaba recién creada
+        const sinVacia = prev.length === 1 && !prev[0].texto.trim() ? [] : prev;
+        if (prev.length === 1 && !prev[0].texto.trim() && !String(prev[0].id).startsWith('tmp-')) {
+          borrarItemNota(prev[0].id).catch(() => {});
+        }
+        const prox = [...sinVacia, ...nuevos].sort((a, b) => Number(a.orden) - Number(b.orden));
+        sincronizarConteosSidebar(hoja.id, prox);
+        return prox;
+      });
+      setFiltro('todos');
+      setModalIA(false);
+      alCambiar?.();
+    } finally {
+      setGuardando(false);
+    }
+  };
+
+  // ── Datos derivados ────────────────────────────────────────────────────────────────────────────────────────
+  const hojasFiltradas = useMemo(() => {
+    const q = busqLista.trim().toLowerCase();
+    return hojas.filter((h) => {
+      if (!verArchivadas && h.archivada) return false;
+      if (!q) return true;
+      return (h.titulo || '').toLowerCase().includes(q) || (h.cliente || '').toLowerCase().includes(q);
+    });
+  }, [hojas, busqLista, verArchivadas]);
+
+  const archivadasCount = useMemo(() => hojas.filter((h) => h.archivada).length, [hojas]);
+
+  const statsHoja = useMemo(() => {
+    const validos = items.filter((i) => i.texto.trim().length > 0);
+    const hechos = validos.filter((i) => i.hecha).length;
+    const pendientes = validos.length - hechos;
+    const pct = validos.length ? Math.round((hechos / validos.length) * 100) : 0;
+    return { total: validos.length, hechos, pendientes, pct };
+  }, [items]);
+
+  const existentesPendientes = useMemo(
+    () => items.filter((i) => !i.hecha && i.texto.trim().length > 0).map((i) => i.texto.trim()),
+    [items],
+  );
+
+  return (
+    <section className="np-wrap">
+      <header className="np-head">
+        <div className="np-head__izq">
+          <h1><FiCheckSquare aria-hidden="true" /> Notas Pendientes</h1>
+          <p>Bloc de notas infinito por cliente: escribe y pulsa Enter para crear cada checklist, o extráelos de una reunión con IA Groq.</p>
+        </div>
+        <div className="np-head__acc">
+          <button type="button" className="ld-btn ld-btn--primario" onClick={() => setModalHoja({ modo: 'crear' })}>
+            <FiPlus aria-hidden="true" /> Nueva hoja de cliente
+          </button>
+        </div>
+      </header>
+
+      {error && (
+        <p className="ld-error" role="alert">
+          {error}
+          <button type="button" className="pn-ico pn-ico--chico" style={{ marginLeft: 'auto' }} onClick={() => setError('')} aria-label="Cerrar error">
+            <FiX aria-hidden="true" />
+          </button>
+        </p>
+      )}
+
+      <div className={`np-layout${movilDetalle ? ' is-detalle' : ''}`}>
+        {/* ── Sidebar de hojas de clientes ── */}
+        <aside className="np-lista-panel" aria-label="Hojas de clientes">
+          <div className="np-buscar">
+            <FiSearch aria-hidden="true" />
+            <input
+              type="search"
+              placeholder="Buscar cliente u hoja…"
+              value={busqLista}
+              onChange={(e) => setBusqLista(e.target.value)}
+            />
+          </div>
+
+          <div className="np-hojas">
+            {cargandoLista ? (
+              <p className="np-vacio">Cargando hojas…</p>
+            ) : !hojasFiltradas.length ? (
+              <div className="np-vacio">
+                <b>Todavía no hay hojas</b>
+                <span>Crea una hoja infinita para tu primer cliente y empieza a anotar pendientes.</span>
+                <button type="button" className="ld-btn ld-btn--primario" onClick={() => setModalHoja({ modo: 'crear' })}>
+                  <FiPlus aria-hidden="true" /> Crear primera hoja
+                </button>
+              </div>
+            ) : hojasFiltradas.map((h) => {
+              const pct = h.total_items ? Math.round((h.hechos / h.total_items) * 100) : 0;
+              const todoListo = h.total_items > 0 && h.pendientes === 0;
+              return (
+                <button
+                  key={h.id}
+                  type="button"
+                  className={`np-hoja-card${h.id === activaId ? ' is-activa' : ''}`}
+                  onClick={() => { setActivaId(h.id); setMovilDetalle(true); }}
+                >
+                  <div className="np-hoja-card__top">
+                    <span className="np-hoja-card__dot" style={{ background: h.color || '#2E37FF' }} aria-hidden="true" />
+                    <span className="np-hoja-card__titulo">{h.titulo}</span>
+                  </div>
+                  {h.cliente && <span className="np-hoja-card__sub">{h.cliente}</span>}
+                  <div className="np-hoja-card__meta">
+                    <span className={`np-hoja-card__pill${todoListo ? ' is-todo-listo' : ''}`}>
+                      {todoListo ? 'Todo listo' : `${h.pendientes ?? 0} pendientes`}
+                    </span>
+                    <span>{h.hechos ?? 0}/{h.total_items ?? 0}</span>
+                  </div>
+                  <div className="np-hoja-card__barra">
+                    <i style={{ width: `${pct}%`, background: todoListo ? '#16a34a' : (h.color || '#2E37FF') }} />
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {archivadasCount > 0 && (
+            <button type="button" className="np-ver-arch" onClick={() => setVerArchivadas((v) => !v)}>
+              {verArchivadas ? 'Ocultar archivadas' : `Ver archivadas (${archivadasCount})`}
+            </button>
+          )}
+        </aside>
+
+        {/* ── Hoja infinita activa ── */}
+        <article className="np-hoja">
+          {!hoja ? (
+            <div className="np-vacio" style={{ margin: 'auto' }}>
+              <b>Selecciona o crea una hoja de cliente</b>
+              <span>Cada cliente tiene su propia hoja infinita con checklist automático y enlace para compartir.</span>
+              <button type="button" className="ld-btn ld-btn--primario" onClick={() => setModalHoja({ modo: 'crear' })}>
+                <FiPlus aria-hidden="true" /> Nueva hoja de cliente
+              </button>
+            </div>
+          ) : (
+            <>
+              <div className="np-hoja__barra-color" style={{ background: hoja.color || '#2E37FF' }} />
+
+              <header className="np-hoja__cab">
+                <div className="np-hoja__top">
+                  <div className="np-hoja__titulos">
+                    <button type="button" className="np-hoja__volver" onClick={() => setMovilDetalle(false)}>
+                      <FiArrowLeft aria-hidden="true" /> Todas las hojas
+                    </button>
+                    <input
+                      type="text"
+                      className="np-hoja__titulo-in"
+                      value={hoja.titulo}
+                      onChange={(e) => editarTituloInline(e.target.value)}
+                      aria-label="Título de la hoja"
+                    />
+                    <div className="np-hoja__cliente-row">
+                      {hoja.cliente && <span>{hoja.cliente}</span>}
+                      {hoja.descripcion && <span>· {hoja.descripcion}</span>}
+                      <span className={`np-hoja__estado-sync${guardando ? ' is-guardando' : ''}`}>
+                        {guardando ? 'Guardando…' : 'Guardado en la nube'}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="np-hoja__acciones">
+                    <button type="button" className="np-btn-ia" onClick={() => setModalIA(true)}
+                      title="Pegar notas o transcripción de reunión y extraer checklist con Groq IA">
+                      <FiZap aria-hidden="true" /> Extraer con IA
+                    </button>
+                    <button
+                      type="button"
+                      className={`np-btn-compartir${copiado ? ' is-ok' : ''}`}
+                      onClick={() => setCompartirAbierto((v) => !v)}
+                    >
+                      {copiado ? <FiCheck aria-hidden="true" /> : <FiShare2 aria-hidden="true" />}
+                      {copiado ? 'Enlace copiado' : 'Compartir'}
+                    </button>
+                    <button
+                      type="button"
+                      className="np-btn-compartir"
+                      onClick={() => setModalHoja({ modo: 'editar', hoja })}
+                      aria-label="Editar hoja"
+                      title="Editar detalles o archivar hoja"
+                    >
+                      <FiEdit2 aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+
+                {compartirAbierto && (
+                  <div className="np-share-bar">
+                    <div className="np-share-bar__url">
+                      <FiLink2 aria-hidden="true" />
+                      <code>{urlPublicaNota(hoja.token_publico)}</code>
+                    </div>
+                    <div className="np-share-bar__ctrl">
+                      <label className="np-toggle">
+                        <input
+                          type="checkbox"
+                          checked={hoja.compartida !== false}
+                          onChange={(e) => alternarCompartida(e.target.checked)}
+                        />
+                        Visible al cliente
+                      </label>
+                      <button type="button" className="ld-btn ld-btn--primario" onClick={copiarEnlace}>
+                        <FiCopy aria-hidden="true" /> {copiado ? 'Copiado' : 'Copiar link'}
+                      </button>
+                      <a
+                        className="ld-btn"
+                        href={urlPublicaNota(hoja.token_publico)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        <FiExternalLink aria-hidden="true" /> Ver
+                      </a>
+                      <button type="button" className="ld-btn" onClick={regenerarEnlace} title="Revocar link viejo y generar uno nuevo">
+                        <FiRefreshCw aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="np-progreso-row">
+                  <div className="np-progreso">
+                    <div className="np-progreso__track">
+                      <div className="np-progreso__fill" style={{ width: `${statsHoja.pct}%` }} />
+                    </div>
+                    <span className="np-progreso__txt">
+                      <b>{statsHoja.pendientes}</b> pendientes · <b>{statsHoja.hechos}</b> listos ({statsHoja.pct} %)
+                    </span>
+                  </div>
+
+                  <div className="np-filtros">
+                    <button type="button" className={`np-chip${filtro === 'todos' ? ' is-activo' : ''}`} onClick={() => setFiltro('todos')}>
+                      Todos ({statsHoja.total})
+                    </button>
+                    <button type="button" className={`np-chip${filtro === 'pendientes' ? ' is-activo' : ''}`} onClick={() => setFiltro('pendientes')}>
+                      Pendientes ({statsHoja.pendientes})
+                    </button>
+                    <button type="button" className={`np-chip${filtro === 'listos' ? ' is-activo' : ''}`} onClick={() => setFiltro('listos')}>
+                      Listos ({statsHoja.hechos})
+                    </button>
+                    <div className="np-buscar-hoja">
+                      <FiSearch aria-hidden="true" />
+                      <input
+                        type="search"
+                        placeholder="Filtrar…"
+                        value={busqHoja}
+                        onChange={(e) => setBusqHoja(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                </div>
+              </header>
+
+              {/* ── Bloc de Notas Infinito ── */}
+              <div className="np-papel">
+                <div className="np-pista-enter">
+                  <span>Escribe cualquier pendiente y pulsa <kbd>Enter</kbd> para crear el siguiente cuadrito de checklist al instante.</span>
+                </div>
+
+                {cargandoHoja ? (
+                  <p className="np-vacio">Abriendo hoja…</p>
+                ) : (
+                  <div className="np-lista-items">
+                    {itemsVisibles.map((item, idx) => {
+                      const rowKey = item._key || item.id;
+                      return (
+                      <div key={rowKey} className={`np-fila${item.hecha ? ' is-hecha' : ''}`}>
+                        <button
+                          type="button"
+                          className={`np-check${item.hecha ? ' is-hecha' : ''}`}
+                          onClick={() => alternarCheck(item)}
+                          aria-label={item.hecha ? 'Marcar como pendiente' : 'Marcar como listo'}
+                          aria-pressed={item.hecha}
+                        >
+                          {item.hecha && <FiCheck aria-hidden="true" />}
+                        </button>
+
+                        <div className="np-fila__cuerpo">
+                          <textarea
+                            ref={(el) => {
+                              if (el) {
+                                inputsRef.current.set(rowKey, el);
+                                autoAltura(el);
+                              } else {
+                                inputsRef.current.delete(rowKey);
+                              }
+                            }}
+                            rows={1}
+                            className="np-linea-in"
+                            value={item.texto}
+                            placeholder="Ej. Cambiar el color del botón de pago…"
+                            onChange={(e) => {
+                              autoAltura(e.currentTarget);
+                              cambiarTexto(item, e.currentTarget.value);
+                            }}
+                            onKeyDown={(e) => alTeclaLinea(e, item, idx)}
+                            onPaste={(e) => alPegarLinea(e, item)}
+                          />
+                          {(item.origen === 'ia' || item.hecha) && (
+                            <div className="np-fila__meta">
+                              {item.origen === 'ia' && <span className="np-tag-ia"><FiZap aria-hidden="true" /> IA</span>}
+                              {item.hecha && (
+                                <span>
+                                  Listo{item.hecha_por_nombre ? ` · ${item.hecha_por_nombre}` : ''}{item.hecha_en ? ` · ${fmtFechaCorta(item.hecha_en)}` : ''}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="np-fila__acc">
+                          <button
+                            type="button"
+                            className="np-fila__del"
+                            onClick={() => eliminarLinea(item)}
+                            aria-label="Eliminar línea"
+                            title="Eliminar línea"
+                          >
+                            <FiTrash2 aria-hidden="true" />
+                          </button>
+                        </div>
+                      </div>
+                      );
+                    })}
+
+                    {!itemsVisibles.length && (
+                      <div className="np-vacio">
+                        <b>{busqHoja || filtro !== 'todos' ? 'No hay pendientes con ese filtro.' : 'Esta hoja está lista para tu primera reunión.'}</b>
+                        {filtro === 'todos' && !busqHoja && (
+                          <span>Agrega una línea abajo o pega las notas de tu reunión con el botón «Extraer con IA».</span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  className="np-agregar-fin"
+                  onClick={() => {
+                    if (filtro === 'listos') setFiltro('todos');
+                    crearLinea({ enfocar: true });
+                  }}
+                >
+                  <FiPlus aria-hidden="true" /> Agregar nueva línea de checklist
+                </button>
+              </div>
+            </>
+          )}
+        </article>
+      </div>
+
+      {modalHoja && (
+        <ModalHoja
+          modo={modalHoja.modo}
+          inicial={modalHoja.hoja}
+          cerrar={() => setModalHoja(null)}
+          alGuardar={guardarModalHoja}
+          alArchivar={() => archivarOBorrarHoja('archivar')}
+          alBorrar={() => archivarOBorrarHoja('borrar')}
+        />
+      )}
+
+      {modalIA && hoja && (
+        <ModalExtraerIA
+          hoja={hoja}
+          existentes={existentesPendientes}
+          cerrar={() => setModalIA(false)}
+          alAgregar={agregarDesdeIA}
+        />
+      )}
+    </section>
+  );
+}
+
+// ── Modal Crear / Editar hoja de cliente ─────────────────────────────────────────────────────────────────────
+function ModalHoja({ modo, inicial, cerrar, alGuardar, alArchivar, alBorrar }) {
+  const [titulo, setTitulo] = useState(inicial?.titulo ?? '');
+  const [cliente, setCliente] = useState(inicial?.cliente ?? '');
+  const [descripcion, setDescripcion] = useState(inicial?.descripcion ?? '');
+  const [color, setColor] = useState(inicial?.color ?? '#2E37FF');
+  const [compartida, setCompartida] = useState(inicial?.compartida !== false);
+  const [enviando, setEnviando] = useState(false);
+  const [err, setErr] = useState('');
+
+  const enviar = async (e) => {
+    e.preventDefault();
+    if (!titulo.trim()) { setErr('Escribe el nombre del cliente o proyecto.'); return; }
+    setEnviando(true);
+    setErr('');
+    try {
+      await alGuardar({
+        titulo: titulo.trim(),
+        cliente: cliente.trim(),
+        descripcion: descripcion.trim(),
+        color,
+        compartida,
+      });
+    } catch (er) {
+      setErr(er.message || 'No se pudo guardar.');
+      setEnviando(false);
+    }
+  };
+
+  return (
+    <div className="np-velo" role="dialog" aria-modal="true" onClick={cerrar}>
+      <form className="np-modal" onClick={(e) => e.stopPropagation()} onSubmit={enviar}>
+        <div className="np-modal__cab">
+          <h2>{modo === 'crear' ? 'Nueva hoja infinita de cliente' : 'Editar hoja'}</h2>
+          <button type="button" className="pn-ico pn-ico--chico" onClick={cerrar} aria-label="Cerrar"><FiX aria-hidden="true" /></button>
+        </div>
+
+        <div className="np-modal__cuerpo">
+          {err && <p className="ld-error">{err}</p>}
+          <div className="np-campo">
+            <label htmlFor="np-titulo">Proyecto o nombre de la hoja *</label>
+            <input id="np-titulo" type="text" required autoFocus placeholder="Ej. Set Point Beach Club · App"
+              value={titulo} onChange={(e) => setTitulo(e.target.value)} />
+          </div>
+          <div className="np-campo">
+            <label htmlFor="np-cli">Cliente / Contacto (opcional)</label>
+            <input id="np-cli" type="text" placeholder="Ej. Víctor Giraldo"
+              value={cliente} onChange={(e) => setCliente(e.target.value)} />
+          </div>
+          <div className="np-campo">
+            <label htmlFor="np-desc">Descripción corta (opcional, visible al cliente)</label>
+            <textarea id="np-desc" rows={2} placeholder="Lista continua de ajustes, mejoras y entregables acordados en reuniones."
+              value={descripcion} onChange={(e) => setDescripcion(e.target.value)} />
+          </div>
+          <div className="np-campo">
+            <label>Color de etiqueta</label>
+            <div className="np-colores">
+              {COLORES.map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  className={`np-color-dot${color === c ? ' is-sel' : ''}`}
+                  style={{ background: c }}
+                  onClick={() => setColor(c)}
+                  aria-label={`Color ${c}`}
+                />
+              ))}
+            </div>
+          </div>
+          <label className="np-toggle">
+            <input type="checkbox" checked={compartida} onChange={(e) => setCompartida(e.target.checked)} />
+            Activar enlace compartible para el cliente (/notas/…)
+          </label>
+        </div>
+
+        <div className="np-modal__pie">
+          {modo === 'editar' && (
+            <>
+              <button type="button" className="ld-btn" onClick={alArchivar} style={{ marginRight: 'auto' }}>
+                <FiArchive aria-hidden="true" /> {inicial?.archivada ? 'Restaurar' : 'Archivar'}
+              </button>
+              <button type="button" className="ld-btn" onClick={alBorrar} style={{ color: '#dc2626' }}>
+                <FiTrash2 aria-hidden="true" /> Borrar
+              </button>
+            </>
+          )}
+          <button type="button" className="ld-btn" onClick={cerrar}>Cancelar</button>
+          <button type="submit" className="ld-btn ld-btn--primario" disabled={enviando}>
+            {enviando ? 'Guardando…' : modo === 'crear' ? 'Crear hoja' : 'Guardar cambios'}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+// ── Modal Extraer Checklist desde Reunión con IA (Groq openai/gpt-oss-120b) ──────────────────────────────────
+function ModalExtraerIA({ hoja, existentes, cerrar, alAgregar }) {
+  const [texto, setTexto] = useState('');
+  const [analizando, setAnalizando] = useState(false);
+  const [insertando, setInsertando] = useState(false);
+  const [resumen, setResumen] = useState('');
+  const [propuestos, setPropuestos] = useState([]); // [{ id, texto, incluir }]
+  const [err, setErr] = useState('');
+
+  const analizar = async () => {
+    if (texto.trim().length < 6) {
+      setErr('Pega las notas, minuta o transcripción de la reunión primero.');
+      return;
+    }
+    setAnalizando(true);
+    setErr('');
+    try {
+      const r = await extraerChecklistConIA({
+        texto: texto.trim(),
+        hojaTitulo: hoja.titulo,
+        cliente: hoja.cliente || '',
+        existentes,
+      });
+      setResumen(r.resumen || '');
+      setPropuestos((r.items ?? []).map((t, idx) => ({ id: `ia-${idx}-${Date.now()}`, texto: t, incluir: true })));
+    } catch (e) {
+      setErr(e.message || 'No se pudo analizar con IA.');
+    } finally {
+      setAnalizando(false);
+    }
+  };
+
+  const seleccionados = propuestos.filter((p) => p.incluir && p.texto.trim().length > 0);
+
+  const confirmar = async () => {
+    if (!seleccionados.length) return;
+    setInsertando(true);
+    setErr('');
+    try {
+      await alAgregar(seleccionados.map((s) => s.texto.trim()));
+    } catch (e) {
+      setErr(e.message || 'No se pudieron insertar los ítems.');
+      setInsertando(false);
+    }
+  };
+
+  return (
+    <div className="np-velo" role="dialog" aria-modal="true" onClick={cerrar}>
+      <div className="np-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="np-modal__cab">
+          <h2><FiZap aria-hidden="true" /> Extraer checklist de reunión con IA</h2>
+          <button type="button" className="pn-ico pn-ico--chico" onClick={cerrar} aria-label="Cerrar"><FiX aria-hidden="true" /></button>
+        </div>
+
+        <div className="np-modal__cuerpo">
+          {err && <p className="ld-error" role="alert">{err}</p>}
+
+          <div className="np-campo">
+            <label htmlFor="np-ia-texto">Pega las notas, resumen o transcripción de la reunión ({hoja.titulo})</label>
+            <textarea
+              id="np-ia-texto"
+              rows={propuestos.length ? 4 : 7}
+              autoFocus
+              placeholder="Ej. Hoy hablamos con el cliente: quiere cambiar el color del botón de pago a verde, agregar el RIF en el recibo PDF, que el login recuerde la sesión y corregir que en iPhone se corta el título…"
+              value={texto}
+              onChange={(e) => setTexto(e.target.value)}
+            />
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+            <button type="button" className="np-btn-ia" disabled={analizando || texto.trim().length < 6} onClick={analizar}>
+              <FiZap aria-hidden="true" /> {analizando ? 'Analizando con Groq IA…' : propuestos.length ? 'Volver a extraer' : 'Sacar checklist con IA'}
+            </button>
+          </div>
+
+          {propuestos.length > 0 && (
+            <>
+              {resumen && <div className="np-ia-resumen"><b>Resumen IA:</b> {resumen}</div>}
+              <div className="np-campo">
+                <label>Checklist detectado ({seleccionados.length} seleccionados · puedes editar o desmarcar cualquiera)</label>
+                <div className="np-ia-lista">
+                  {propuestos.map((p) => (
+                    <div key={p.id} className="np-ia-item">
+                      <input
+                        type="checkbox"
+                        checked={p.incluir}
+                        onChange={(e) => setPropuestos((prev) => prev.map((x) => (x.id === p.id ? { ...x, incluir: e.target.checked } : x)))}
+                      />
+                      <input
+                        type="text"
+                        value={p.texto}
+                        onChange={(e) => setPropuestos((prev) => prev.map((x) => (x.id === p.id ? { ...x, texto: e.target.value } : x)))}
+                      />
+                      <button
+                        type="button"
+                        className="np-fila__del"
+                        onClick={() => setPropuestos((prev) => prev.filter((x) => x.id !== p.id))}
+                        aria-label="Quitar ítem"
+                      >
+                        <FiX aria-hidden="true" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+
+        <div className="np-modal__pie">
+          <button type="button" className="ld-btn" onClick={cerrar}>Cancelar</button>
+          {propuestos.length > 0 && (
+            <button
+              type="button"
+              className="ld-btn ld-btn--primario"
+              disabled={insertando || !seleccionados.length}
+              onClick={confirmar}
+            >
+              <FiPlus aria-hidden="true" /> {insertando ? 'Agregando…' : `Agregar ${seleccionados.length} pendientes a la hoja`}
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -18,6 +18,7 @@ import Privacidad from './pages/Privacidad';
 import Leads from './pages/Leads';
 import Admin from './pages/Admin';
 import Firmar from './pages/Firmar';
+import NotaPublica from './pages/NotaPublica';
 
 import './App.css';
 
@@ -36,9 +37,9 @@ function Contenido() {
   if (pathname === '/' && esStandalone() && !new URLSearchParams(search).has('sitio')) {
     return <Navigate to="/admin/tareas" replace />;
   }
-  // /admin (el panel del equipo, con los leads en /admin/leads), /panel, /r4apertura, /leads y /firmar son herramientas:
+  // /admin (el panel del equipo, con los leads en /admin/leads), /panel, /r4apertura, /leads, /firmar y /notas son herramientas:
   // se muestran solas, sin las capas del sitio.
-  const herramienta = ['/admin', '/panel', '/r4apertura', '/leads', '/firmar'].some((r) => pathname.startsWith(r));
+  const herramienta = ['/admin', '/panel', '/r4apertura', '/leads', '/firmar', '/notas'].some((r) => pathname.startsWith(r));
   // /crea-tu-app (la landing de anuncios), /usa (landing en inglés), /portafolio y /apps van sin menú ni pie del sitio
   const landing = ['/crea-tu-app', '/usa', '/us', '/portafolio', '/apps'].some((r) => pathname === r || pathname.startsWith(`${r}/`));
   const esUsa = pathname === '/usa' || pathname.startsWith('/usa/') || pathname === '/us' || pathname.startsWith('/us/');
@@ -61,6 +62,7 @@ function Contenido() {
         {/* una sola ruta para todo el panel: al cambiar de sección no se vuelve a pedir la sesión */}
         <Route path="/admin/:seccion?" element={<Admin />} />
         <Route path="/firmar/:token?" element={<Firmar />} />
+        <Route path="/notas/:token" element={<NotaPublica />} />
       </Routes>
       {!herramienta && (
         <>
