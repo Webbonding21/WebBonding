@@ -191,20 +191,20 @@ export default function LinksPago({ alCambiar }) {
   const corpMotorActivo = Boolean(tasas?.canales?.corporativo?.motorConfigurado);
 
   return (
-    <div className="lp">
+    <div className="pg">
       {/* Cabecera */}
       <div className="pn-cab">
         <div>
-          <div className="lp-kicker">
-            <span className="lp-badge lp-badge--pers"><FiZap aria-hidden="true" /> Canal Personal 0 %</span>
-            <span className="lp-badge lp-badge--corp"><FiShield aria-hidden="true" /> Canal Corporativo R4</span>
+          <div className="pg-kicker">
+            <span className="pg-badge pg-badge--pers"><FiZap aria-hidden="true" /> Canal Personal 0 %</span>
+            <span className="pg-badge pg-badge--corp"><FiShield aria-hidden="true" /> Canal Corporativo R4</span>
           </div>
           <h1>Links de Pago</h1>
           <p className="pn-cab__sub">
             Crea enlaces minimalistas de cobro con marca Web Bonding, verificación automática en línea y seguimiento centralizado.
           </p>
         </div>
-        <div className="lp-cab-acc">
+        <div className="pg-cab-acc">
           <button
             type="button"
             className="ld-btn"
@@ -212,7 +212,7 @@ export default function LinksPago({ alCambiar }) {
             onClick={() => cargarTasas(true)}
             title="Refrescar tasas USDT Binance P2P y BCV oficial"
           >
-            <FiRefreshCw aria-hidden="true" className={cargandoTasas ? 'lp-spin' : ''} />
+            <FiRefreshCw aria-hidden="true" className={cargandoTasas ? 'pg-spin' : ''} />
             <span>{cargandoTasas ? 'Actualizando…' : 'Tasas en vivo'}</span>
           </button>
           <button
@@ -227,30 +227,30 @@ export default function LinksPago({ alCambiar }) {
       </div>
 
       {/* Barra de tasas en vivo + estado de ambos canales */}
-      <div className="lp-tasas-bar">
-        <div className="lp-tasas-chips">
-          <span className="lp-tasa-chip lp-tasa-chip--usdt">
-            <span className="lp-dot is-usdt" />
+      <div className="pg-tasas-bar">
+        <div className="pg-tasas-chips">
+          <span className="pg-tasa-chip pg-tasa-chip--usdt">
+            <span className="pg-dot is-usdt" />
             <span>USDT Binance P2P</span>
             <strong>{tasas?.usdt ? `Bs. ${formatearNumeroVe(tasas.usdt, 2)}` : 'Cargando…'}</strong>
           </span>
-          <span className="lp-tasa-chip lp-tasa-chip--bcv">
-            <span className="lp-dot is-bcv" />
+          <span className="pg-tasa-chip pg-tasa-chip--bcv">
+            <span className="pg-dot is-bcv" />
             <span>US$ BCV Oficial</span>
             <strong>{tasas?.usd ? `Bs. ${formatearNumeroVe(tasas.usd, 4)}` : 'Cargando…'}</strong>
           </span>
         </div>
-        <div className="lp-canales-estado">
-          <span className="lp-status-pill is-ok" title="Bank Driver API VPS 24/7 activo">
-            <span className="lp-dot is-ok" /> Personal VPS activo (2–5 s)
+        <div className="pg-canales-estado">
+          <span className="pg-status-pill is-ok" title="Bank Driver API VPS 24/7 activo">
+            <span className="pg-dot is-ok" /> Personal VPS activo (2–5 s)
           </span>
           <span
-            className={`lp-status-pill ${corpMotorActivo ? 'is-ok' : 'is-warn'}`}
+            className={`pg-status-pill ${corpMotorActivo ? 'is-ok' : 'is-warn'}`}
             title={corpMotorActivo
               ? 'PayEngine / R4 Conecta conectado'
               : 'Agrega WB_PAY_API_KEY y WB_PAY_API_SECRET en Supabase Secrets para conciliación automática corporativa'}
           >
-            <span className={`lp-dot ${corpMotorActivo ? 'is-ok' : 'is-warn'}`} />
+            <span className={`pg-dot ${corpMotorActivo ? 'is-ok' : 'is-warn'}`} />
             {corpMotorActivo ? 'Corporativo R4 Conecta activo' : 'Corporativo: modo reporte (sin API key)'}
           </span>
         </div>
@@ -259,26 +259,26 @@ export default function LinksPago({ alCambiar }) {
       {error && (
         <div className="ld-error" role="alert">
           <FiAlertTriangle aria-hidden="true" /> {error}
-          <button type="button" className="lp-aviso-x" onClick={() => setError('')} aria-label="Cerrar error"><FiX /></button>
+          <button type="button" className="pg-aviso-x" onClick={() => setError('')} aria-label="Cerrar error"><FiX /></button>
         </div>
       )}
 
       {aviso && (
-        <div className="lp-aviso" role="status">
+        <div className="pg-aviso" role="status">
           <FiCheckCircle aria-hidden="true" /> <span>{aviso}</span>
-          <button type="button" className="lp-aviso-x" onClick={() => setAviso('')} aria-label="Cerrar aviso"><FiX /></button>
+          <button type="button" className="pg-aviso-x" onClick={() => setAviso('')} aria-label="Cerrar aviso"><FiX /></button>
         </div>
       )}
 
       {/* Tarjeta rápida tras crear un link nuevo */}
       {recienCreado && (
-        <div className="lp-creado-card">
-          <div className="lp-creado-card__izq">
-            <span className="lp-pill is-verde">Link listo para compartir</span>
+        <div className="pg-creado-card">
+          <div className="pg-creado-card__izq">
+            <span className="pg-pill is-verde">Link listo para compartir</span>
             <strong>{recienCreado.titulo} · {fmtBs(recienCreado.monto_bs)}</strong>
             <code>{urlPublicaLink(recienCreado.codigo)}</code>
           </div>
-          <div className="lp-creado-card__acc">
+          <div className="pg-creado-card__acc">
             <button type="button" className="ld-btn ld-btn--primario" onClick={() => copiarUrl(recienCreado)}>
               <FiCopy aria-hidden="true" /> Copiar enlace
             </button>
@@ -296,62 +296,62 @@ export default function LinksPago({ alCambiar }) {
       )}
 
       {/* KPIs */}
-      <div className="lp-kpis">
-        <div className="lp-kpi is-hero">
-          <div className="lp-kpi__top">
+      <div className="pg-kpis">
+        <div className="pg-kpi is-hero">
+          <div className="pg-kpi__top">
             <span>Total cobrado</span>
             <FiDollarSign aria-hidden="true" />
           </div>
           <b>{fmtBs(stats.cobrado_bs_total || 0)}</b>
-          <div className="lp-kpi__sub">
+          <div className="pg-kpi__sub">
             <span>{stats.pagados || 0} {stats.pagados === 1 ? 'pago confirmado' : 'pagos confirmados'}</span>
           </div>
         </div>
 
-        <div className="lp-kpi">
-          <div className="lp-kpi__top">
+        <div className="pg-kpi">
+          <div className="pg-kpi__top">
             <span>Pendiente por cobrar</span>
             <FiClock aria-hidden="true" />
           </div>
           <b>{fmtBs(stats.pendiente_bs_total || 0)}</b>
-          <div className="lp-kpi__sub">
+          <div className="pg-kpi__sub">
             <span>{stats.pendientes || 0} pendientes · {stats.verificando || 0} verificando</span>
           </div>
         </div>
 
-        <div className="lp-kpi">
-          <div className="lp-kpi__top">
+        <div className="pg-kpi">
+          <div className="pg-kpi__top">
             <span>Canal Personal (0 %)</span>
             <FiUser aria-hidden="true" />
           </div>
           <b>{fmtBs(stats.cobrado_bs_personal || 0)}</b>
-          <div className="lp-kpi__sub">
+          <div className="pg-kpi__sub">
             <span>Banco R4 · V-31491968 · 0424-8014588</span>
           </div>
         </div>
 
-        <div className="lp-kpi">
-          <div className="lp-kpi__top">
+        <div className="pg-kpi">
+          <div className="pg-kpi__top">
             <span>Canal Corporativo R4</span>
             <FiShield aria-hidden="true" />
           </div>
           <b>{fmtBs(stats.cobrado_bs_corporativo || 0)}</b>
-          <div className="lp-kpi__sub">
+          <div className="pg-kpi__sub">
             <span>Web Bonding, C.A. · J-50804362-6</span>
           </div>
         </div>
       </div>
 
       {/* Filtros y búsqueda */}
-      <div className="lp-filtros">
-        <div className="lp-tabs" role="tablist">
+      <div className="pg-filtros">
+        <div className="pg-tabs" role="tablist">
           {FILTROS_ESTADO.map((f) => (
             <button
               key={f.k}
               type="button"
               role="tab"
               aria-selected={filtroEstado === f.k}
-              className={`lp-tab${filtroEstado === f.k ? ' is-activo' : ''}`}
+              className={`pg-tab${filtroEstado === f.k ? ' is-activo' : ''}`}
               onClick={() => setFiltroEstado(f.k)}
             >
               {f.t}
@@ -359,9 +359,9 @@ export default function LinksPago({ alCambiar }) {
           ))}
         </div>
 
-        <div className="lp-filtros__der">
+        <div className="pg-filtros__der">
           <select
-            className="lp-select"
+            className="pg-select"
             value={filtroCanal}
             onChange={(e) => setFiltroCanal(e.target.value)}
             aria-label="Filtrar por canal"
@@ -371,7 +371,7 @@ export default function LinksPago({ alCambiar }) {
             <option value="corporativo">Solo Corporativo (R4)</option>
           </select>
 
-          <label className="lp-buscar">
+          <label className="pg-buscar">
             <FiSearch aria-hidden="true" />
             <input
               type="search"
@@ -385,9 +385,9 @@ export default function LinksPago({ alCambiar }) {
 
       {/* Lista de enlaces */}
       {cargando ? (
-        <div className="lp-vacio">Cargando enlaces de pago…</div>
+        <div className="pg-vacio">Cargando enlaces de pago…</div>
       ) : filtrados.length === 0 ? (
-        <div className="lp-vacio">
+        <div className="pg-vacio">
           <FiLink2 aria-hidden="true" />
           <p>No hay enlaces de pago con este filtro.</p>
           <button type="button" className="ld-btn ld-btn--primario" onClick={() => setCrearAbierto(true)}>
@@ -395,38 +395,38 @@ export default function LinksPago({ alCambiar }) {
           </button>
         </div>
       ) : (
-        <div className="lp-lista">
+        <div className="pg-lista">
           {filtrados.map((link) => {
             const st = ESTADOS_LINK[link.estado] || { label: link.estado, tono: 'neutro' };
             const esCorp = link.canal === 'corporativo';
             const busy = ocupadoId === link.id;
             const url = urlPublicaLink(link.codigo);
             return (
-              <article key={link.id} className={`lp-item is-${link.estado}`}>
-                <div className="lp-item__head">
-                  <div className="lp-item__meta">
-                    <span className="lp-code">#{String(link.codigo).toUpperCase()}</span>
-                    <span className={`lp-pill ${esCorp ? 'is-corp' : 'is-pers'}`}>
+              <article key={link.id} className={`pg-item is-${link.estado}`}>
+                <div className="pg-item__head">
+                  <div className="pg-item__meta">
+                    <span className="pg-code">#{String(link.codigo).toUpperCase()}</span>
+                    <span className={`pg-pill ${esCorp ? 'is-corp' : 'is-pers'}`}>
                       {esCorp ? 'Corporativo R4' : 'Personal 0 %'}
                     </span>
-                    <span className={`lp-pill is-${st.tono}`}>{st.label}</span>
-                    {link.aplica_iva && <span className="lp-pill is-bcv">IVA 16 %</span>}
-                    {link.vps_code && <span className="lp-pill is-neutro" title="Sincronizado con VPS">VPS</span>}
+                    <span className={`pg-pill is-${st.tono}`}>{st.label}</span>
+                    {link.aplica_iva && <span className="pg-pill is-bcv">IVA 16 %</span>}
+                    {link.vps_code && <span className="pg-pill is-neutro" title="Sincronizado con VPS">VPS</span>}
                   </div>
-                  <span className="lp-item__fecha">{fmtFechaVe(link.created_at)}</span>
+                  <span className="pg-item__fecha">{fmtFechaVe(link.created_at)}</span>
                 </div>
 
-                <div className="lp-item__body">
-                  <div className="lp-item__info">
+                <div className="pg-item__body">
+                  <div className="pg-item__info">
                     <h3>{link.titulo}</h3>
-                    <div className="lp-item__sub">
+                    <div className="pg-item__sub">
                       {link.cliente_nombre && <span>Cliente: <b>{link.cliente_nombre}</b></span>}
                       {link.proyecto_nombre && <span>Proyecto: <b>{link.proyecto_nombre}</b></span>}
                       <span>Marca: <b>{link.marca_nombre || 'Web Bonding'}</b></span>
                     </div>
 
                     {link.estado === 'pagado' && (
-                      <div className="lp-pagado-strip">
+                      <div className="pg-pagado-strip">
                         <FiCheckCircle aria-hidden="true" />
                         <span>
                           Ref. <b>{link.referencia_pagada || '—'}</b> · Recibido <b>{fmtBs(link.monto_pagado_bs ?? link.monto_bs)}</b>
@@ -437,59 +437,59 @@ export default function LinksPago({ alCambiar }) {
                     )}
 
                     {link.estado === 'verificando' && link.referencia_pagada && (
-                      <div className="lp-verif-strip">
+                      <div className="pg-verif-strip">
                         <FiClock aria-hidden="true" />
                         <span>Referencia reportada por el cliente: <b>{link.referencia_pagada}</b> — pendiente de validación.</span>
                       </div>
                     )}
 
                     {link.notas_internas && (
-                      <p className="lp-item__nota">{link.notas_internas}</p>
+                      <p className="pg-item__nota">{link.notas_internas}</p>
                     )}
                   </div>
 
-                  <div className="lp-item__montos">
-                    <div className="lp-monto-bs">{fmtBs(link.monto_bs)}</div>
+                  <div className="pg-item__montos">
+                    <div className="pg-monto-bs">{fmtBs(link.monto_bs)}</div>
                     {link.moneda !== 'VES' && link.monto_divisa ? (
-                      <div className="lp-monto-div">
+                      <div className="pg-monto-div">
                         {fmtDivisa(link.monto_divisa, link.moneda)}
                         {link.tasa_cambio ? ` · Tasa ${formatearNumeroVe(link.tasa_cambio, link.moneda === 'USD_BCV' ? 4 : 2)}` : ''}
                       </div>
                     ) : (
-                      <div className="lp-monto-div">Bolívares directos</div>
+                      <div className="pg-monto-div">Bolívares directos</div>
                     )}
                     {link.aplica_iva && link.iva_bs > 0 && (
-                      <div className="lp-monto-iva">
+                      <div className="pg-monto-iva">
                         Base {fmtBs(link.base_imponible_bs)} + IVA {fmtBs(link.iva_bs)}
                       </div>
                     )}
                   </div>
                 </div>
 
-                <div className="lp-item__foot">
-                  <div className="lp-item__url">
+                <div className="pg-item__foot">
+                  <div className="pg-item__url">
                     <a href={url} target="_blank" rel="noopener noreferrer">{url}</a>
                   </div>
-                  <div className="lp-item__acc">
-                    <button type="button" className="ld-btn lp-btn-xs" onClick={() => copiarUrl(link)}>
+                  <div className="pg-item__acc">
+                    <button type="button" className="ld-btn pg-btn-xs" onClick={() => copiarUrl(link)}>
                       {copiadoId === link.id ? <FiCheck aria-hidden="true" /> : <FiCopy aria-hidden="true" />}
                       <span>{copiadoId === link.id ? 'Copiado' : 'Copiar link'}</span>
                     </button>
 
                     {link.estado !== 'cancelado' && link.estado !== 'pagado' && (
-                      <button type="button" className="ld-btn lp-btn-xs" onClick={() => abrirWhatsapp(link)}>
+                      <button type="button" className="ld-btn pg-btn-xs" onClick={() => abrirWhatsapp(link)}>
                         <FiMessageCircle aria-hidden="true" /> <span>WhatsApp</span>
                       </button>
                     )}
 
-                    <a className="ld-btn lp-btn-xs" href={url} target="_blank" rel="noopener noreferrer">
+                    <a className="ld-btn pg-btn-xs" href={url} target="_blank" rel="noopener noreferrer">
                       <FiExternalLink aria-hidden="true" /> <span>Ver</span>
                     </a>
 
                     {(link.estado === 'pendiente' || link.estado === 'verificando') && (
                       <button
                         type="button"
-                        className="ld-btn ld-btn--primario lp-btn-xs"
+                        className="ld-btn ld-btn--primario pg-btn-xs"
                         disabled={busy}
                         onClick={() => setManualLink(link)}
                       >
@@ -500,7 +500,7 @@ export default function LinksPago({ alCambiar }) {
                     {link.estado === 'pagado' && !link.movimiento_finanzas_id && (
                       <button
                         type="button"
-                        className="ld-btn ld-btn--primario lp-btn-xs"
+                        className="ld-btn ld-btn--primario pg-btn-xs"
                         disabled={busy}
                         onClick={() => registrarFinanzas(link)}
                       >
@@ -509,13 +509,13 @@ export default function LinksPago({ alCambiar }) {
                     )}
 
                     {link.movimiento_finanzas_id && (
-                      <span className="lp-pill is-verde">En Finanzas ✓</span>
+                      <span className="pg-pill is-verde">En Finanzas ✓</span>
                     )}
 
                     {link.estado === 'pendiente' && (
                       <button
                         type="button"
-                        className="ld-btn lp-btn-xs"
+                        className="ld-btn pg-btn-xs"
                         disabled={busy}
                         onClick={() => cambiarEstado(link, 'cancelado')}
                       >
@@ -526,7 +526,7 @@ export default function LinksPago({ alCambiar }) {
                     {link.estado === 'cancelado' && (
                       <button
                         type="button"
-                        className="ld-btn lp-btn-xs"
+                        className="ld-btn pg-btn-xs"
                         disabled={busy}
                         onClick={() => cambiarEstado(link, 'pendiente')}
                       >
@@ -697,9 +697,9 @@ function ModalCrearLink({ proyectos, tasas, corpMotorActivo, cerrar, alCrear }) 
   const infoCanal = CANALES_PAGO[canal];
 
   return (
-    <div className="lp-modal-velo" onClick={cerrar} role="presentation">
-      <div className="lp-modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Crear nuevo link de pago">
-        <div className="lp-modal__cab">
+    <div className="pg-modal-velo" onClick={cerrar} role="presentation">
+      <div className="pg-modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Crear nuevo link de pago">
+        <div className="pg-modal__cab">
           <div>
             <h2>Nuevo link de pago</h2>
             <p>El cliente verá la tarjeta minimalista en <b>webbonding.net/p/…</b></p>
@@ -707,20 +707,20 @@ function ModalCrearLink({ proyectos, tasas, corpMotorActivo, cerrar, alCrear }) 
           <button type="button" className="pn-ico" onClick={cerrar} aria-label="Cerrar"><FiX /></button>
         </div>
 
-        <form className="lp-form" onSubmit={enviar}>
+        <form className="pg-form" onSubmit={enviar}>
           {/* Selector de Canal */}
-          <div className="lp-campo">
-            <span className="lp-lbl">1. Canal de cobro</span>
-            <div className="lp-canal-grid">
+          <div className="pg-campo">
+            <span className="pg-lbl">1. Canal de cobro</span>
+            <div className="pg-canal-grid">
               <button
                 type="button"
-                className={`lp-canal-card${canal === 'personal' ? ' is-activo' : ''}`}
+                className={`pg-canal-card${canal === 'personal' ? ' is-activo' : ''}`}
                 onClick={() => seleccionarCanal('personal')}
               >
-                <div className="lp-canal-card__top">
+                <div className="pg-canal-card__top">
                   <FiUser aria-hidden="true" />
                   <strong>Personal · Williams</strong>
-                  <span className="lp-pill is-verde">0 %</span>
+                  <span className="pg-pill is-verde">0 %</span>
                 </div>
                 <p>Banco R4 (0169) · V-31491968 · 0424-8014588</p>
                 <small>USDT Binance P2P / BCV / Bs. · Verificación auto 2–5 s</small>
@@ -728,13 +728,13 @@ function ModalCrearLink({ proyectos, tasas, corpMotorActivo, cerrar, alCrear }) 
 
               <button
                 type="button"
-                className={`lp-canal-card${canal === 'corporativo' ? ' is-activo' : ''}`}
+                className={`pg-canal-card${canal === 'corporativo' ? ' is-activo' : ''}`}
                 onClick={() => seleccionarCanal('corporativo')}
               >
-                <div className="lp-canal-card__top">
+                <div className="pg-canal-card__top">
                   <FiShield aria-hidden="true" />
                   <strong>Oficial · Web Bonding, C.A.</strong>
-                  <span className="lp-pill is-corp">R4 Conecta</span>
+                  <span className="pg-pill is-corp">R4 Conecta</span>
                 </div>
                 <p>Banco R4 (0169) · J-50804362-6 · 0422-7198014</p>
                 <small>Tasa oficial BCV · Opción IVA 16 % {corpMotorActivo ? '· Débito OTP activo' : '· Modo reporte'}</small>
@@ -743,9 +743,9 @@ function ModalCrearLink({ proyectos, tasas, corpMotorActivo, cerrar, alCrear }) 
           </div>
 
           {/* Moneda y Monto */}
-          <div className="lp-campo">
-            <span className="lp-lbl">2. Moneda y monto</span>
-            <div className="lp-seg">
+          <div className="pg-campo">
+            <span className="pg-lbl">2. Moneda y monto</span>
+            <div className="pg-seg">
               {canal === 'personal' && (
                 <button
                   type="button"
@@ -771,15 +771,15 @@ function ModalCrearLink({ proyectos, tasas, corpMotorActivo, cerrar, alCrear }) 
               </button>
             </div>
 
-            <div className="lp-grid-2">
-              <label className="lp-campo">
-                <span className="lp-lbl-sm">
+            <div className="pg-grid-2">
+              <label className="pg-campo">
+                <span className="pg-lbl-sm">
                   {moneda === 'USDT' ? 'Monto en USDT' : moneda === 'USD_BCV' ? 'Monto en US$ (BCV)' : 'Monto en Bolívares'}
                 </span>
                 <input
                   type="text"
                   inputMode="numeric"
-                  className="lp-input lp-input--dinero"
+                  className="pg-input pg-input--dinero"
                   value={formatearMascaraDinero(digitosMonto)}
                   onChange={manejarMontoTecla}
                   placeholder="0,00"
@@ -788,13 +788,13 @@ function ModalCrearLink({ proyectos, tasas, corpMotorActivo, cerrar, alCrear }) 
               </label>
 
               {moneda !== 'VES' && (
-                <label className="lp-campo">
-                  <span className="lp-lbl-sm">
+                <label className="pg-campo">
+                  <span className="pg-lbl-sm">
                     Tasa de cambio (Bs.)
                     {((moneda === 'USDT' && tasas?.usdt) || (moneda === 'USD_BCV' && tasas?.usd)) && (
                       <button
                         type="button"
-                        className="lp-reset-tasa"
+                        className="pg-reset-tasa"
                         onClick={() => seleccionarMoneda(moneda)}
                       >
                         Usar en vivo
@@ -804,7 +804,7 @@ function ModalCrearLink({ proyectos, tasas, corpMotorActivo, cerrar, alCrear }) 
                   <input
                     type="text"
                     inputMode="decimal"
-                    className="lp-input"
+                    className="pg-input"
                     value={tasaTexto}
                     onChange={(e) => setTasaTexto(e.target.value)}
                     placeholder={moneda === 'USDT' ? '1070.00' : '939.7554'}
@@ -816,13 +816,13 @@ function ModalCrearLink({ proyectos, tasas, corpMotorActivo, cerrar, alCrear }) 
 
             {/* Opciones fiscales en canal corporativo */}
             {canal === 'corporativo' && (
-              <div className="lp-checks">
-                <label className="lp-check">
+              <div className="pg-checks">
+                <label className="pg-check">
                   <input type="checkbox" checked={aplicaIva} onChange={(e) => setAplicaIva(e.target.checked)} />
                   <span>Sumar IVA 16 % (facturación fiscal SENIAT)</span>
                 </label>
                 {corpMotorActivo && (
-                  <label className="lp-check">
+                  <label className="pg-check">
                     <input type="checkbox" checked={permitirDebito} onChange={(e) => setPermitirDebito(e.target.checked)} />
                     <span>Habilitar Débito Inmediato con OTP además de Pago Móvil oficial</span>
                   </label>
@@ -831,7 +831,7 @@ function ModalCrearLink({ proyectos, tasas, corpMotorActivo, cerrar, alCrear }) 
             )}
 
             {/* Resumen del cálculo en vivo */}
-            <div className="lp-preview-total">
+            <div className="pg-preview-total">
               <div>
                 <span>Total exacto que verá el cliente</span>
                 {canal === 'corporativo' && aplicaIva && baseBs > 0 && (
@@ -846,12 +846,12 @@ function ModalCrearLink({ proyectos, tasas, corpMotorActivo, cerrar, alCrear }) 
           </div>
 
           {/* Datos del cobro */}
-          <div className="lp-grid-2">
-            <label className="lp-campo">
-              <span className="lp-lbl-sm">Concepto (visible al cliente)</span>
+          <div className="pg-grid-2">
+            <label className="pg-campo">
+              <span className="pg-lbl-sm">Concepto (visible al cliente)</span>
               <input
                 type="text"
-                className="lp-input"
+                className="pg-input"
                 value={titulo}
                 onChange={(e) => setTitulo(e.target.value)}
                 maxLength={180}
@@ -860,11 +860,11 @@ function ModalCrearLink({ proyectos, tasas, corpMotorActivo, cerrar, alCrear }) 
               />
             </label>
 
-            <label className="lp-campo">
-              <span className="lp-lbl-sm">Cliente (opcional)</span>
+            <label className="pg-campo">
+              <span className="pg-lbl-sm">Cliente (opcional)</span>
               <input
                 type="text"
-                className="lp-input"
+                className="pg-input"
                 value={clienteNombre}
                 onChange={(e) => setClienteNombre(e.target.value)}
                 maxLength={160}
@@ -873,11 +873,11 @@ function ModalCrearLink({ proyectos, tasas, corpMotorActivo, cerrar, alCrear }) 
             </label>
           </div>
 
-          <div className="lp-grid-2">
-            <label className="lp-campo">
-              <span className="lp-lbl-sm">Vincular a proyecto de Finanzas (opcional)</span>
+          <div className="pg-grid-2">
+            <label className="pg-campo">
+              <span className="pg-lbl-sm">Vincular a proyecto de Finanzas (opcional)</span>
               <select
-                className="lp-input"
+                className="pg-input"
                 value={proyectoId}
                 onChange={(e) => seleccionarProyecto(e.target.value)}
               >
@@ -890,11 +890,11 @@ function ModalCrearLink({ proyectos, tasas, corpMotorActivo, cerrar, alCrear }) 
               </select>
             </label>
 
-            <label className="lp-campo">
-              <span className="lp-lbl-sm">Código personalizado (opcional)</span>
+            <label className="pg-campo">
+              <span className="pg-lbl-sm">Código personalizado (opcional)</span>
               <input
                 type="text"
-                className="lp-input"
+                className="pg-input"
                 value={codigoOpcional}
                 onChange={(e) => setCodigoOpcional(e.target.value)}
                 maxLength={40}
@@ -903,31 +903,31 @@ function ModalCrearLink({ proyectos, tasas, corpMotorActivo, cerrar, alCrear }) 
             </label>
           </div>
 
-          <div className="lp-grid-2">
-            <label className="lp-campo">
-              <span className="lp-lbl-sm">Nombre de marca en la tarjeta</span>
+          <div className="pg-grid-2">
+            <label className="pg-campo">
+              <span className="pg-lbl-sm">Nombre de marca en la tarjeta</span>
               <input
                 type="text"
-                className="lp-input"
+                className="pg-input"
                 value={marcaNombre}
                 onChange={(e) => setMarcaNombre(e.target.value)}
                 maxLength={100}
               />
             </label>
 
-            <div className="lp-campo lp-campo--centro">
-              <label className="lp-check">
+            <div className="pg-campo pg-campo--centro">
+              <label className="pg-check">
                 <input type="checkbox" checked={mostrarLogoWb} onChange={(e) => setMostrarLogoWb(e.target.checked)} />
                 <span>Mostrar logo oficial de Web Bonding</span>
               </label>
             </div>
           </div>
 
-          <label className="lp-campo">
-            <span className="lp-lbl-sm">Notas internas (no las ve el cliente)</span>
+          <label className="pg-campo">
+            <span className="pg-lbl-sm">Notas internas (no las ve el cliente)</span>
             <input
               type="text"
-              className="lp-input"
+              className="pg-input"
               value={notasInternas}
               onChange={(e) => setNotasInternas(e.target.value)}
               maxLength={240}
@@ -937,7 +937,7 @@ function ModalCrearLink({ proyectos, tasas, corpMotorActivo, cerrar, alCrear }) 
 
           {err && <p className="ld-error" role="alert">{err}</p>}
 
-          <div className="lp-modal__pie">
+          <div className="pg-modal__pie">
             <button type="button" className="ld-btn" onClick={cerrar}>Cancelar</button>
             <button type="submit" className="ld-btn ld-btn--primario" disabled={guardando || totalBs <= 0}>
               <FiLink2 aria-hidden="true" /> {guardando ? 'Creando enlace…' : 'Crear enlace de pago'}
@@ -976,9 +976,9 @@ function ModalConfirmarManual({ link, cerrar, alConfirmar }) {
   };
 
   return (
-    <div className="lp-modal-velo" onClick={cerrar} role="presentation">
-      <div className="lp-modal lp-modal--sm" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Confirmar pago manualmente">
-        <div className="lp-modal__cab">
+    <div className="pg-modal-velo" onClick={cerrar} role="presentation">
+      <div className="pg-modal pg-modal--sm" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Confirmar pago manualmente">
+        <div className="pg-modal__cab">
           <div>
             <h2>Confirmar pago #{String(link.codigo).toUpperCase()}</h2>
             <p>{link.titulo} · {fmtBs(link.monto_bs)}</p>
@@ -986,12 +986,12 @@ function ModalConfirmarManual({ link, cerrar, alConfirmar }) {
           <button type="button" className="pn-ico" onClick={cerrar} aria-label="Cerrar"><FiX /></button>
         </div>
 
-        <form className="lp-form" onSubmit={enviar}>
-          <label className="lp-campo">
-            <span className="lp-lbl-sm">Referencia bancaria</span>
+        <form className="pg-form" onSubmit={enviar}>
+          <label className="pg-campo">
+            <span className="pg-lbl-sm">Referencia bancaria</span>
             <input
               type="text"
-              className="lp-input"
+              className="pg-input"
               value={referencia}
               onChange={(e) => setReferencia(e.target.value)}
               placeholder="Ej. 95956728"
@@ -1000,22 +1000,22 @@ function ModalConfirmarManual({ link, cerrar, alConfirmar }) {
             />
           </label>
 
-          <label className="lp-campo">
-            <span className="lp-lbl-sm">Monto real recibido (Bs.)</span>
+          <label className="pg-campo">
+            <span className="pg-lbl-sm">Monto real recibido (Bs.)</span>
             <input
               type="text"
               inputMode="numeric"
-              className="lp-input lp-input--dinero"
+              className="pg-input pg-input--dinero"
               value={formatearMascaraDinero(digitosBs)}
               onChange={(e) => setDigitosBs(e.target.value.replace(/\D/g, '').slice(0, 11))}
             />
           </label>
 
-          <label className="lp-campo">
-            <span className="lp-lbl-sm">Nota interna (opcional)</span>
+          <label className="pg-campo">
+            <span className="pg-lbl-sm">Nota interna (opcional)</span>
             <input
               type="text"
-              className="lp-input"
+              className="pg-input"
               value={notas}
               onChange={(e) => setNotas(e.target.value)}
               placeholder="Verificado en estado de cuenta Banco R4"
@@ -1024,7 +1024,7 @@ function ModalConfirmarManual({ link, cerrar, alConfirmar }) {
 
           {err && <p className="ld-error" role="alert">{err}</p>}
 
-          <div className="lp-modal__pie">
+          <div className="pg-modal__pie">
             <button type="button" className="ld-btn" onClick={cerrar}>Cancelar</button>
             <button type="submit" className="ld-btn ld-btn--primario" disabled={guardando}>
               <FiCheckCircle aria-hidden="true" /> {guardando ? 'Guardando…' : 'Marcar como pagado'}
