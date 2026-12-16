@@ -19,6 +19,7 @@ import Leads from './pages/Leads';
 import Admin from './pages/Admin';
 import Firmar from './pages/Firmar';
 import NotaPublica from './pages/NotaPublica';
+import PagoPublico from './pages/PagoPublico';
 
 import './App.css';
 
@@ -37,9 +38,9 @@ function Contenido() {
   if (pathname === '/' && esStandalone() && !new URLSearchParams(search).has('sitio')) {
     return <Navigate to="/admin/tareas" replace />;
   }
-  // /admin (el panel del equipo, con los leads en /admin/leads), /panel, /r4apertura, /leads, /firmar y /notas son herramientas:
+  // /admin (el panel del equipo, con los leads en /admin/leads), /panel, /r4apertura, /leads, /firmar, /notas y /p son herramientas:
   // se muestran solas, sin las capas del sitio.
-  const herramienta = ['/admin', '/panel', '/r4apertura', '/leads', '/firmar', '/notas'].some((r) => pathname.startsWith(r));
+  const herramienta = ['/admin', '/panel', '/r4apertura', '/leads', '/firmar', '/notas', '/p/'].some((r) => pathname.startsWith(r));
   // /crea-tu-app (la landing de anuncios), /usa (landing en inglés), /portafolio y /apps van sin menú ni pie del sitio
   const landing = ['/crea-tu-app', '/usa', '/us', '/portafolio', '/apps'].some((r) => pathname === r || pathname.startsWith(`${r}/`));
   const esUsa = pathname === '/usa' || pathname.startsWith('/usa/') || pathname === '/us' || pathname.startsWith('/us/');
@@ -63,6 +64,7 @@ function Contenido() {
         <Route path="/admin/:seccion?" element={<Admin />} />
         <Route path="/firmar/:token?" element={<Firmar />} />
         <Route path="/notas/:token" element={<NotaPublica />} />
+        <Route path="/p/:code" element={<PagoPublico />} />
       </Routes>
       {!herramienta && (
         <>

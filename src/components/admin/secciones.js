@@ -9,7 +9,7 @@
 // Tipos: texto · largo · numero · opciones · si_no · lista · color · imagen · capturas · enlaces · instagram · etiqueta ·
 // portada · codigo.
 import {
-  FiAward, FiBarChart2, FiBriefcase, FiCheckSquare, FiColumns, FiCreditCard, FiDollarSign, FiFileText, FiFilm, FiHelpCircle, FiHome, FiInbox, FiLayers, FiPackage, FiPenTool,
+  FiAward, FiBarChart2, FiBriefcase, FiCheckSquare, FiColumns, FiCreditCard, FiDollarSign, FiFileText, FiFilm, FiHelpCircle, FiHome, FiInbox, FiLayers, FiLink2, FiPackage, FiPenTool,
   FiPercent, FiSmartphone, FiTag, FiTrendingUp, FiType, FiUsers,
 } from 'react-icons/fi';
 import { CATEGORIES, TIERS } from '../../data/catalog';
@@ -210,6 +210,7 @@ export const SECCIONES = [
   { id: 'contratos', grupo: 'ventas', nombre: 'Contratos', icono: FiPenTool, vista: 'contratos', roles: ['admin'] },
   { id: 'fiscal', grupo: 'ventas', nombre: 'Fiscal / SENIAT', icono: FiPercent, vista: 'fiscal', roles: ['admin'] },
   { id: 'finanzas', grupo: 'ventas', nombre: 'Finanzas', icono: FiDollarSign, vista: 'finanzas', roles: ['admin'] },
+  { id: 'pagos', grupo: 'ventas', nombre: 'Links de Pago', icono: FiLink2, vista: 'pagos', roles: ['admin', 'ventas'] },
   { id: 'cotizador', grupo: 'ventas', nombre: 'Cotizador', icono: FiFileText, vista: 'enlace', ruta: '/cotizador', roles: ['admin', 'ventas'] },
 
   // ── Equipo ──

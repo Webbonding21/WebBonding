@@ -16,6 +16,7 @@ import Equipo from '../components/admin/Equipo';
 import Contratos from '../components/admin/Contratos';
 import Fiscal from '../components/admin/Fiscal';
 import Finanzas from '../components/admin/Finanzas';
+import LinksPago from '../components/admin/LinksPago';
 import Tareas from '../components/admin/Tareas';
 import NotasPendientes from '../components/admin/NotasPendientes';
 import CentroNotificaciones from '../components/admin/CentroNotificaciones';
@@ -25,6 +26,7 @@ import { GRUPOS, ROLES, SECCIONES, seccionDe } from '../components/admin/seccion
 import { DEMO, leadsNuevos, resumenContenido } from '../components/admin/datos';
 import { resumenTareas } from '../lib/tareas';
 import { resumenNotas } from '../lib/notas';
+import { resumenPagos } from '../lib/pagos';
 import { accesoDe } from '../lib/equipo';
 import {
   activarPush, asegurarSuscripcionPush, esIOS, esStandalone, listarNotificaciones, obtenerEstadoPush, registrarSW,
@@ -139,11 +141,13 @@ function Panel({ sesion, acceso, recargarAcceso, tema, alternarTema }) {
   const veWeb = SECCIONES.some((s) => s.grupo === 'web' && puedeVer(s.id));
   const veTareas = puedeVer('tareas');
   const veNotas = puedeVer('notas') || veTareas;
+  const vePagos = puedeVer('pagos') || puedeVer('finanzas');
 
   const [resumen, setResumen] = useState(null);
   const [nuevos, setNuevos] = useState(null);
   const [tareasRes, setTareasRes] = useState(null);
   const [notasRes, setNotasRes] = useState(null);
+  const [pagosRes, setPagosRes] = useState(null);
   const [noLeidas, setNoLeidas] = useState(0);
   const [notisAbiertas, setNotisAbiertas] = useState(false);
   const [paletaAbierta, setPaletaAbierta] = useState(false);
@@ -250,8 +254,9 @@ function Panel({ sesion, acceso, recargarAcceso, tema, alternarTema }) {
     if (venta) leadsNuevos().then(setNuevos).catch(() => {});
     if (veTareas) resumenTareas().then(setTareasRes).catch(() => {});
     if (veNotas) resumenNotas().then(setNotasRes).catch(() => {});
+    if (vePagos) resumenPagos().then(setPagosRes).catch(() => {});
     listarNotificaciones(10).then((r) => setNoLeidas(r.no_leidas ?? 0)).catch(() => {});
-  }, [veWeb, venta, veTareas, veNotas]);
+  }, [veWeb, venta, veTareas, veNotas, vePagos]);
 
   useEffect(() => { refrescar(); }, [refrescar]);
   useEffect(() => {
@@ -336,8 +341,8 @@ function Panel({ sesion, acceso, recargarAcceso, tema, alternarTema }) {
                 <p className="pn-nav__titulo">{g.nombre}</p>
                 {items.map((s) => (
                   <ItemMenu key={s.id} s={s} activo={s.id === seccion.id}
-                    numero={s.id === 'leads' ? nuevos : s.vista === 'coleccion' ? resumen?.[s.id]?.total : null}
-                    urgente={s.id === 'leads' && nuevos > 0} />
+                    numero={s.id === 'leads' ? nuevos : s.id === 'pagos' ? ((pagosRes?.pendientes ?? 0) + (pagosRes?.verificando ?? 0)) : s.vista === 'coleccion' ? resumen?.[s.id]?.total : null}
+                    urgente={(s.id === 'leads' && nuevos > 0) || (s.id === 'pagos' && (pagosRes?.verificando ?? 0) > 0)} />
                 ))}
               </div>
             );
@@ -389,7 +394,7 @@ function Panel({ sesion, acceso, recargarAcceso, tema, alternarTema }) {
           </div>
         </header>
 
-        <main className={`pn-main${seccion.vista === 'tareas' || seccion.vista === 'notas' || seccion.vista === 'fiscal' || seccion.vista === 'finanzas' ? ' pn-main--ancho' : ''}`} key={seccion.id}>
+        <main className={`pn-main${seccion.vista === 'tareas' || seccion.vista === 'notas' || seccion.vista === 'fiscal' || seccion.vista === 'finanzas' || seccion.vista === 'pagos' ? ' pn-main--ancho' : ''}`} key={seccion.id}>
           {pushEstado && !pushEstado.suscrito && !bannerPushCerrado && (pushEstado.soportado || pushEstado.necesitaInstalarIOS) && (
             <div className={`pn-push-banner${pushEstado.permiso === 'denied' ? ' is-warn' : ''}`} role="region" aria-label="Activar notificaciones Push">
               <div className="pn-push-banner__izq">
@@ -442,7 +447,8 @@ function Panel({ sesion, acceso, recargarAcceso, tema, alternarTema }) {
                   : seccion.vista === 'contratos' ? <Contratos />
                     : seccion.vista === 'fiscal' ? <Fiscal />
                       : seccion.vista === 'finanzas' ? <Finanzas />
-                        : <Coleccion seccion={seccion} alCambiar={refrescar} />}
+                        : seccion.vista === 'pagos' ? <LinksPago alCambiar={refrescar} />
+                          : <Coleccion seccion={seccion} alCambiar={refrescar} />}
         </main>
       </div>
 
