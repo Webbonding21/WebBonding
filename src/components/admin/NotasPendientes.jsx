@@ -7,14 +7,15 @@
 // - Enlace público compartible de solo lectura (/notas/:token) para que el cliente vea el progreso en vivo.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  FiArchive, FiArrowLeft, FiCheck, FiCheckSquare, FiCopy, FiEdit2, FiExternalLink, FiLink2, FiMic, FiPlus,
-  FiRefreshCw, FiSearch, FiShare2, FiSquare, FiTrash2, FiUpload, FiX, FiZap,
+  FiArchive, FiArrowLeft, FiCheck, FiCheckSquare, FiCopy, FiEdit2, FiExternalLink, FiLink2, FiMic,
+  FiPause, FiPlay, FiPlus, FiRefreshCw, FiSearch, FiShare2, FiSquare, FiTrash2, FiUpload, FiX, FiZap,
 } from 'react-icons/fi';
 import {
   actualizarItemNota, borrarHojaNota, borrarItemNota, crearItemNota, crearItemsLoteNota,
   extraerChecklistConIA, extraerChecklistDeAudioConIA, guardarHojaNota, listarHojasNotas,
   obtenerHojaNota, regenerarTokenNota, urlPublicaNota,
 } from '../../lib/notas';
+import { crearGrabadorVoz, guardarMic, listarMicrofonos, micGuardado } from '../../lib/grabadorVoz';
 import '../../assets/NotasPendientes.css';
 
 const COLORES = ['#2E37FF', '#7B2FBE', '#16A34A', '#D97706', '#FF5A3C', '#0891B2', '#DB2777'];
@@ -999,13 +1000,9 @@ const fmtSegundos = (s) => {
   return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
 };
 
-function mimeAudioSoportado() {
-  if (typeof window === 'undefined' || typeof window.MediaRecorder === 'undefined') return '';
-  const opciones = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus'];
-  return opciones.find((t) => typeof MediaRecorder.isTypeSupported === 'function' && MediaRecorder.isTypeSupported(t)) || '';
-}
+const BARRAS_VACIAS = new Array(18).fill(0.08);
 
-// ── Modal Extraer Checklist desde Reunión o Voz con IA (Groq Whisper + openai/gpt-oss-120b) ─────────────────
+// ── Modal Extraer Checklist desde Reunión o Voz con IA (WAV 16kHz + Groq Whisper Large v3 + gpt-oss-120b) ──
 function ModalExtraerIA({ hoja, existentes, iniciarVoz = false, cerrar, alAgregar }) {
   const [texto, setTexto] = useState('');
   const [analizando, setAnalizando] = useState(false);
@@ -1015,40 +1012,63 @@ function ModalExtraerIA({ hoja, existentes, iniciarVoz = false, cerrar, alAgrega
   const [propuestos, setPropuestos] = useState([]); // [{ id, texto, incluir }]
   const [err, setErr] = useState('');
 
-  // Estado de grabación de voz (MediaRecorder compatible iOS Safari / Chrome Mac / Android)
+  // Estado del grabador WAV 16 kHz mono con ondas en vivo y selector de micrófono
   const [grabando, setGrabando] = useState(false);
+  const [pausado, setPausado] = useState(false);
   const [segundos, setSegundos] = useState(0);
-  const recorderRef = useRef(null);
-  const streamRef = useRef(null);
-  const chunksRef = useRef([]);
-  const cancelarGrabRef = useRef(false);
+  const [barras, setBarras] = useState(BARRAS_VACIAS);
+  const [sinSonido, setSinSonido] = useState(false);
+  const [microfonos, setMicrofonos] = useState([]);
+  const [micId, setMicId] = useState(() => micGuardado());
+  const [micActivoNombre, setMicActivoNombre] = useState('');
+  const [ultimoAudio, setUltimoAudio] = useState(null); // { blob, url, nombreArchivo, duracionSeg }
+
+  const grabadorRef = useRef(null);
   const timerGrabRef = useRef(null);
+  const pausadoRef = useRef(false);
   const inputAudioRef = useRef(null);
   const textoRef = useRef(texto);
-  useEffect(() => { textoRef.current = texto; }, [texto]);
+  const ultimoUrlRef = useRef(null);
 
-  const liberarMicrofono = useCallback(() => {
+  useEffect(() => { textoRef.current = texto; }, [texto]);
+  useEffect(() => { pausadoRef.current = pausado; }, [pausado]);
+
+  const refrescarMicrofonos = useCallback(async () => {
+    const lista = await listarMicrofonos();
+    setMicrofonos(lista);
+  }, []);
+
+  useEffect(() => { refrescarMicrofonos(); }, [refrescarMicrofonos]);
+
+  const limpiarTimer = useCallback(() => {
     if (timerGrabRef.current) {
       clearInterval(timerGrabRef.current);
       timerGrabRef.current = null;
     }
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => { try { t.stop(); } catch { /* noop */ } });
-      streamRef.current = null;
-    }
-    recorderRef.current = null;
-    setGrabando(false);
   }, []);
 
+  // Limpiar micrófono y object URL al cerrar el modal
   useEffect(() => () => {
-    cancelarGrabRef.current = true;
-    try { recorderRef.current?.stop(); } catch { /* noop */ }
-    liberarMicrofono();
-  }, [liberarMicrofono]);
+    limpiarTimer();
+    try { grabadorRef.current?.cancelar(); } catch { /* noop */ }
+    grabadorRef.current = null;
+    if (ultimoUrlRef.current) {
+      try { URL.revokeObjectURL(ultimoUrlRef.current); } catch { /* noop */ }
+      ultimoUrlRef.current = null;
+    }
+  }, [limpiarTimer]);
+
+  const guardarAudioLocal = useCallback((info) => {
+    if (ultimoUrlRef.current && ultimoUrlRef.current !== info.url) {
+      try { URL.revokeObjectURL(ultimoUrlRef.current); } catch { /* noop */ }
+    }
+    ultimoUrlRef.current = info.url;
+    setUltimoAudio(info);
+  }, []);
 
   const procesarAudio = useCallback(async (blob, nombreArchivo) => {
     setAnalizando(true);
-    setEstadoIA('Transcribiendo tu voz y sacando tareas con Groq IA…');
+    setEstadoIA('Transcribiendo con Whisper Large v3 y analizando tareas…');
     setErr('');
     try {
       const r = await extraerChecklistDeAudioConIA({
@@ -1065,83 +1085,105 @@ function ModalExtraerIA({ hoja, existentes, iniciarVoz = false, cerrar, alAgrega
       setResumen(r.resumen || '');
       setPropuestos((r.items ?? []).map((t, idx) => ({ id: `ia-${idx}-${Date.now()}`, texto: t, incluir: true })));
     } catch (e) {
-      setErr(e.message || 'No se pudo procesar el audio con IA.');
+      setErr(e.message || 'No se pudo procesar el audio con IA. Tu grabación sigue guardada arriba: puedes pulsar «Reintentar».');
     } finally {
       setAnalizando(false);
       setEstadoIA('');
     }
   }, [hoja.titulo, hoja.cliente, existentes]);
 
-  const iniciarGrabacion = useCallback(async () => {
+  const iniciarGrabacion = useCallback(async (deviceIdOverride) => {
     setErr('');
-    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia || typeof window.MediaRecorder === 'undefined') {
-      setErr('Tu navegador no soporta grabación directa. Puedes subir una nota de voz con el botón «Subir audio».');
-      return;
-    }
+    setSinSonido(false);
+    const idUsar = deviceIdOverride !== undefined ? deviceIdOverride : micId;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      streamRef.current = stream;
-      chunksRef.current = [];
-      cancelarGrabRef.current = false;
-
-      const mime = mimeAudioSoportado();
-      const rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
-      recorderRef.current = rec;
-
-      rec.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) chunksRef.current.push(ev.data);
-      };
-      rec.onstop = () => {
-        const cancelada = cancelarGrabRef.current;
-        const tipoFinal = rec.mimeType || mime || 'audio/webm';
-        const pedazos = [...chunksRef.current];
-        chunksRef.current = [];
-        liberarMicrofono();
-        if (cancelada) return;
-        const blob = new Blob(pedazos, { type: tipoFinal });
-        if (blob.size < 400) {
-          setErr('El audio quedó demasiado corto. Habla un poco más y vuelve a intentar.');
-          return;
-        }
-        const ext = tipoFinal.includes('mp4') ? 'm4a' : tipoFinal.includes('ogg') ? 'ogg' : 'webm';
-        procesarAudio(blob, `dictado-${Date.now()}.${ext}`);
-      };
-
-      rec.start(250);
+      const grab = await crearGrabadorVoz({
+        deviceId: idUsar,
+        onNivel: ({ barras: b, picoGlobal }) => {
+          setBarras(b);
+          if (picoGlobal >= 0.012) setSinSonido(false);
+        },
+      });
+      grabadorRef.current = grab;
+      setMicActivoNombre(grab.etiquetaMicrofono);
       setSegundos(0);
+      setPausado(false);
       setGrabando(true);
-      timerGrabRef.current = setInterval(() => setSegundos((s) => s + 1), 1000);
+      refrescarMicrofonos();
+
+      let ticks = 0;
+      let vioSonido = false;
+      timerGrabRef.current = setInterval(() => {
+        if (pausadoRef.current) return;
+        ticks += 1;
+        setSegundos(ticks);
+        if (ticks >= 3 && !vioSonido) {
+          setBarras((actual) => {
+            const maxB = Math.max(...actual);
+            if (maxB > 0.14) vioSonido = true;
+            else setSinSonido(true);
+            return actual;
+          });
+        }
+      }, 1000);
     } catch (e) {
-      liberarMicrofono();
+      limpiarTimer();
+      setGrabando(false);
       if (e?.name === 'NotAllowedError' || e?.name === 'PermissionDeniedError') {
-        setErr('Permiso de micrófono denegado. Habilítalo en tu navegador o sube una nota de voz.');
+        setErr('Permiso de micrófono denegado. Habilítalo en tu navegador o usa «Subir audio».');
       } else {
-        setErr('No se pudo abrir el micrófono. Revisa que no esté ocupado por otra app.');
+        setErr(e?.message || 'No se pudo abrir el micrófono. Revisa que no esté ocupado por otra app.');
       }
     }
-  }, [liberarMicrofono, procesarAudio]);
+  }, [micId, refrescarMicrofonos, limpiarTimer]);
 
-  const detenerYExtraer = () => {
-    cancelarGrabRef.current = false;
-    try {
-      if (recorderRef.current && recorderRef.current.state !== 'inactive') {
-        recorderRef.current.stop();
-      }
-    } catch {
-      liberarMicrofono();
+  const alternarPausa = () => {
+    const g = grabadorRef.current;
+    if (!g) return;
+    if (g.estaPausado()) {
+      g.reanudar();
+      setPausado(false);
+    } else {
+      g.pausar();
+      setPausado(true);
     }
   };
 
-  const cancelarGrabacion = () => {
-    cancelarGrabRef.current = true;
+  const detenerYExtraer = async () => {
+    const g = grabadorRef.current;
+    grabadorRef.current = null;
+    limpiarTimer();
+    setGrabando(false);
+    setPausado(false);
+    setBarras(BARRAS_VACIAS);
+    setSinSonido(false);
+    if (!g) return;
     try {
-      if (recorderRef.current && recorderRef.current.state !== 'inactive') {
-        recorderRef.current.stop();
-      } else {
-        liberarMicrofono();
-      }
-    } catch {
-      liberarMicrofono();
+      const audio = await g.detener();
+      guardarAudioLocal(audio);
+      await procesarAudio(audio.blob, audio.nombreArchivo);
+    } catch (e) {
+      setErr(e?.message || 'No se pudo finalizar la grabación.');
+    }
+  };
+
+  const cancelarGrabacion = async () => {
+    const g = grabadorRef.current;
+    grabadorRef.current = null;
+    limpiarTimer();
+    setGrabando(false);
+    setPausado(false);
+    setBarras(BARRAS_VACIAS);
+    setSinSonido(false);
+    if (g) await g.cancelar();
+  };
+
+  const cambiarMicrofono = async (nuevoId) => {
+    setMicId(nuevoId);
+    guardarMic(nuevoId);
+    if (grabando) {
+      await cancelarGrabacion();
+      await iniciarGrabacion(nuevoId);
     }
   };
 
@@ -1158,6 +1200,8 @@ function ModalExtraerIA({ hoja, existentes, iniciarVoz = false, cerrar, alAgrega
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    const url = URL.createObjectURL(file);
+    guardarAudioLocal({ blob: file, url, nombreArchivo: file.name || 'nota-voz.ogg', duracionSeg: null });
     procesarAudio(file, file.name || 'nota-voz.ogg');
   };
 
@@ -1167,7 +1211,7 @@ function ModalExtraerIA({ hoja, existentes, iniciarVoz = false, cerrar, alAgrega
       return;
     }
     setAnalizando(true);
-    setEstadoIA('Analizando notas con Groq IA…');
+    setEstadoIA('Analizando a fondo con Groq IA…');
     setErr('');
     try {
       const r = await extraerChecklistConIA({
@@ -1209,60 +1253,112 @@ function ModalExtraerIA({ hoja, existentes, iniciarVoz = false, cerrar, alAgrega
     <div className="np-velo" role="dialog" aria-modal="true" onClick={cerrarSeguro}>
       <div className="np-modal" onClick={(e) => e.stopPropagation()}>
         <div className="np-modal__cab">
-          <h2><FiZap aria-hidden="true" /> Extraer checklist con IA (Texto o Voz)</h2>
+          <h2><FiZap aria-hidden="true" /> Extraer checklist con IA (Voz HD o Texto)</h2>
           <button type="button" className="pn-ico pn-ico--chico" onClick={cerrarSeguro} aria-label="Cerrar"><FiX aria-hidden="true" /></button>
         </div>
 
         <div className="np-modal__cuerpo">
           {err && <p className="ld-error" role="alert">{err}</p>}
 
-          {/* Barra de dictado por voz y subida de notas de voz */}
+          {/* Barra profesional de dictado WAV 16 kHz + ondas en vivo + selector de micrófono + reproducción */}
           <div className={`np-voz-bar${grabando ? ' is-grabando' : ''}`}>
-            <div className="np-voz-bar__info">
-              {grabando ? (
-                <>
-                  <span className="np-voz-dot" aria-hidden="true" />
-                  <b>Escuchando…</b>
-                  <span className="np-voz-tiempo">{fmtSegundos(segundos)}</span>
-                </>
-              ) : (
-                <>
-                  <FiMic aria-hidden="true" style={{ flex: 'none', fontSize: '1.05rem', color: 'var(--electric)' }} />
-                  <span><b>Dicta por voz</b> lo que acordaron o sube una nota de voz de WhatsApp y la IA saca cada tarea sola.</span>
-                </>
-              )}
+            <div className="np-voz-bar__top">
+              <div className="np-voz-bar__info">
+                {grabando ? (
+                  <>
+                    <span className={`np-voz-dot${pausado ? ' is-pausa' : ''}`} aria-hidden="true" />
+                    <b>{pausado ? 'En pausa' : 'Escuchando en HD (16 kHz)…'}</b>
+                    <span className="np-voz-tiempo">{fmtSegundos(segundos)}</span>
+                  </>
+                ) : (
+                  <>
+                    <FiMic aria-hidden="true" style={{ flex: 'none', fontSize: '1.05rem', color: 'var(--electric)' }} />
+                    <span><b>Habla libremente</b> (aunque te corrijas a mitad de frase) o sube una nota de voz de WhatsApp.</span>
+                  </>
+                )}
+              </div>
+
+              <div className="np-voz-bar__btns">
+                {grabando ? (
+                  <>
+                    <button type="button" className="ld-btn" onClick={alternarPausa}>
+                      {pausado ? <><FiPlay aria-hidden="true" /> Seguir</> : <><FiPause aria-hidden="true" /> Pausar</>}
+                    </button>
+                    <button type="button" className="ld-btn" onClick={cancelarGrabacion}>Cancelar</button>
+                    <button type="button" className="np-btn-voz is-grabando" onClick={detenerYExtraer}>
+                      <FiSquare aria-hidden="true" /> Detener y analizar
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button type="button" className="np-btn-voz" disabled={analizando} onClick={() => iniciarGrabacion()}>
+                      <FiMic aria-hidden="true" /> {ultimoAudio ? 'Dictar más' : 'Grabar con mi voz'}
+                    </button>
+                    <button type="button" className="np-btn-audio-up" disabled={analizando} onClick={() => inputAudioRef.current?.click()}>
+                      <FiUpload aria-hidden="true" /> Subir audio
+                    </button>
+                    <input
+                      ref={inputAudioRef}
+                      type="file"
+                      accept="audio/*,.ogg,.oga,.opus,.m4a,.mp3,.wav,.webm"
+                      style={{ display: 'none' }}
+                      onChange={alSubirArchivoAudio}
+                    />
+                  </>
+                )}
+              </div>
             </div>
 
-            <div className="np-voz-bar__btns">
-              {grabando ? (
-                <>
-                  <button type="button" className="ld-btn" onClick={cancelarGrabacion}>Cancelar</button>
-                  <button type="button" className="np-btn-voz is-grabando" onClick={detenerYExtraer}>
-                    <FiSquare aria-hidden="true" /> Detener y extraer tareas
-                  </button>
-                </>
-              ) : (
-                <>
-                  <button type="button" className="np-btn-voz" disabled={analizando} onClick={iniciarGrabacion}>
-                    <FiMic aria-hidden="true" /> Grabar con mi voz
-                  </button>
-                  <button type="button" className="np-btn-audio-up" disabled={analizando} onClick={() => inputAudioRef.current?.click()}>
-                    <FiUpload aria-hidden="true" /> Subir audio
-                  </button>
-                  <input
-                    ref={inputAudioRef}
-                    type="file"
-                    accept="audio/*,.ogg,.oga,.opus,.m4a,.mp3,.wav,.webm"
-                    style={{ display: 'none' }}
-                    onChange={alSubirArchivoAudio}
-                  />
-                </>
-              )}
-            </div>
+            {grabando && (
+              <>
+                <div className="np-voz-ondas" aria-hidden="true">
+                  {barras.map((h, i) => (
+                    <i key={i} style={{ height: `${Math.round(h * 100)}%` }} />
+                  ))}
+                </div>
+                {sinSonido && (
+                  <p className="np-voz-aviso">
+                    No detecto sonido todavía ({micActivoNombre}). Acércate al micrófono o cambia de entrada aquí abajo.
+                  </p>
+                )}
+              </>
+            )}
+
+            {microfonos.length > 1 && (
+              <div className="np-voz-mic-row">
+                <span>Micrófono:</span>
+                <select
+                  className="np-voz-mic-sel"
+                  value={micId}
+                  onChange={(e) => cambiarMicrofono(e.target.value)}
+                  disabled={analizando}
+                >
+                  <option value="">Predeterminado del sistema</option>
+                  {microfonos.map((m) => (
+                    <option key={m.deviceId} value={m.deviceId}>{m.label}</option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {!grabando && ultimoAudio && (
+              <div className="np-voz-player">
+                <audio controls src={ultimoAudio.url} preload="metadata" />
+                <button
+                  type="button"
+                  className="ld-btn"
+                  disabled={analizando}
+                  onClick={() => procesarAudio(ultimoAudio.blob, ultimoAudio.nombreArchivo)}
+                  title="Volver a transcribir y analizar este audio sin grabarlo de nuevo"
+                >
+                  <FiRefreshCw aria-hidden="true" /> Reintentar análisis
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="np-campo">
-            <label htmlFor="np-ia-texto">Notas o transcripción de la reunión ({hoja.titulo})</label>
+            <label htmlFor="np-ia-texto">Notas o transcripción de lo que dijiste ({hoja.titulo})</label>
             <textarea
               id="np-ia-texto"
               rows={propuestos.length ? 4 : 5}
@@ -1274,7 +1370,7 @@ function ModalExtraerIA({ hoja, existentes, iniciarVoz = false, cerrar, alAgrega
 
           <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
             <button type="button" className="np-btn-ia" disabled={analizando || grabando || texto.trim().length < 6} onClick={analizar}>
-              <FiZap aria-hidden="true" /> {analizando ? (estadoIA || 'Procesando con Groq IA…') : propuestos.length ? 'Volver a extraer' : 'Sacar checklist del texto'}
+              <FiZap aria-hidden="true" /> {analizando ? (estadoIA || 'Analizando con Groq IA…') : propuestos.length ? 'Volver a analizar texto' : 'Sacar checklist del texto'}
             </button>
           </div>
 
