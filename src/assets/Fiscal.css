@@ -248,10 +248,11 @@
 .fs-btn-ia { border-color: rgba(46, 55, 255, .42) !important; background: #eef0ff !important; color: #1d2cd6 !important; font-weight: 700; }
 .fs-btn-ia:hover { border-color: #2E37FF !important; background: #e1e5ff !important; }
 
-.fs-ia-fondo { align-items: center; justify-content: center; padding: 18px; }
-.fs-ia-modal { display: flex; flex-direction: column; width: min(1120px, 100%); max-height: min(92vh, 900px);
+.fs-ia-fondo { display: flex; align-items: center; justify-content: center; padding: 20px; backdrop-filter: blur(4px); }
+.fs-ia-modal { display: flex; flex-direction: column; width: min(1120px, 100%); max-height: min(92vh, 900px); margin: auto;
   border: 1px solid var(--line-light); border-radius: 18px; background: #fff; color: var(--ink); overflow: hidden;
   box-shadow: 0 24px 64px rgba(14, 14, 17, .24); }
+.fs-ia-modal--compacto { width: min(680px, 100%); }
 .fs-ia-cab { flex: none; }
 .fs-ia-kicker { display: inline-flex; align-items: center; gap: 6px; font-size: .74rem; font-weight: 700; color: #1d2cd6; text-transform: uppercase; letter-spacing: .04em; }
 .fs-ia-cuerpo { flex: 1 1 auto; overflow-y: auto; padding: 18px 22px; display: flex; flex-direction: column; gap: 14px; }

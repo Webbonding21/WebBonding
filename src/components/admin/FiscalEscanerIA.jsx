@@ -463,7 +463,13 @@ export default function FiscalEscanerIA({
 
   return (
     <div className="pn-panel-fondo fs-ia-fondo" onClick={() => { if (!guardando) cerrarModal(); }} role="presentation">
-      <div className="fs-ia-modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Leer documento fiscal con IA">
+      <div
+        className={`fs-ia-modal${fase !== 'revisar' ? ' fs-ia-modal--compacto' : ''}`}
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Leer documento fiscal con IA"
+      >
         {/* Cabecera */}
         <div className="pn-panel__cab fs-ia-cab">
           <div>
