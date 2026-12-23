@@ -3,7 +3,7 @@
 // Municipio Iribarren - SEMAT). 5 pestañas: Resumen y Cierre, Libro de Ventas, Libro de Compras, Terceros (RIF) y Configuración.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  FiAlertTriangle, FiBookOpen, FiCalendar, FiCheck, FiChevronLeft, FiChevronRight, FiDollarSign, FiDownload,
+  FiAlertTriangle, FiBookOpen, FiCalendar, FiCheck, FiChevronLeft, FiChevronRight, FiCpu, FiDollarSign, FiDownload,
   FiFileText, FiPercent, FiPlus, FiPrinter, FiRefreshCw, FiSearch, FiSettings, FiShield, FiShoppingBag, FiUsers, FiX,
 } from 'react-icons/fi';
 import {
@@ -13,6 +13,7 @@ import {
   imprimirReporteSENIAT, moverPeriodo, nombrePeriodo, obtenerTasaBcvOficial, periodoActualVe, vencimientosPeriodo,
 } from '../../lib/fiscal';
 import { CampoDinero, DrawerCompra, DrawerTercero, DrawerVenta } from './FiscalDrawers';
+import FiscalEscanerIA from './FiscalEscanerIA';
 import { mensajeDeError } from './datos';
 import '../../assets/Fiscal.css';
 
@@ -36,6 +37,7 @@ export default function Fiscal() {
   const [ventaEdit, setVentaEdit] = useState(null);
   const [compraEdit, setCompraEdit] = useState(null);
   const [terceroEdit, setTerceroEdit] = useState(null);
+  const [escanerIaAbierto, setEscanerIaAbierto] = useState(false);
 
   // filtros locales por pestaña
   const [buscar, setBuscar] = useState('');
@@ -161,6 +163,10 @@ export default function Fiscal() {
             <span>{tasaBcv > 0 ? `BCV Bs. ${formatearNumeroVe(tasaBcv, 2)}` : 'Traer tasa BCV'}</span>
             {trayendoBcv && <FiRefreshCw aria-hidden="true" className="ld-girando" />}
           </button>
+          <button type="button" className="ld-btn fs-btn-ia" onClick={() => setEscanerIaAbierto(true)}
+            title="Subir PDF o foto de factura / retención para que la IA la lea antes de confirmar">
+            <FiCpu aria-hidden="true" /> Leer PDF con IA
+          </button>
           <button type="button" className="ld-btn" onClick={() => setCompraEdit({})}>
             <FiPlus aria-hidden="true" /> Compra / Gasto
           </button>
@@ -259,6 +265,7 @@ export default function Fiscal() {
           setFiltro={setFiltroVenta}
           alEditar={(v) => setVentaEdit(v)}
           alNueva={() => setVentaEdit({})}
+          alEscanear={() => setEscanerIaAbierto(true)}
           alCsv={() => exportarLibroVentasCSV(datos)}
           alImprimir={() => imprimirReporteSENIAT('ventas', datos)}
         />
@@ -272,6 +279,7 @@ export default function Fiscal() {
           setFiltro={setFiltroCompra}
           alEditar={(c) => setCompraEdit(c)}
           alNueva={() => setCompraEdit({})}
+          alEscanear={() => setEscanerIaAbierto(true)}
           alCsv={() => exportarLibroComprasCSV(datos)}
           alImprimir={() => imprimirReporteSENIAT('compras', datos)}
         />
@@ -365,6 +373,28 @@ export default function Fiscal() {
             setTerceroEdit(null);
             setAviso('Tercero eliminado.');
             await cargar(periodo);
+          }}
+        />
+      )}
+
+      {escanerIaAbierto && (
+        <FiscalEscanerIA
+          periodo={periodo}
+          config={cfg}
+          terceros={terceros}
+          alConfirmarAlguno={async (periodoDoc, resumen) => {
+            setAviso(resumen);
+            if (periodoDoc && periodoDoc !== periodo) {
+              setPeriodo(periodoDoc);
+            } else {
+              await cargar(periodo);
+            }
+          }}
+          cerrar={(periodoGuardado) => {
+            setEscanerIaAbierto(false);
+            if (periodoGuardado && periodoGuardado !== periodo) {
+              setPeriodo(periodoGuardado);
+            }
           }}
         />
       )}
@@ -680,7 +710,7 @@ function VistaResumen({
 }
 
 // ── PESTAÑA 2: LIBRO DE VENTAS SENIAT ────────────────────────────────────────────────────────────────────────
-function VistaLibroVentas({ ventas, res, buscar, setBuscar, filtro, setFiltro, alEditar, alNueva, alCsv, alImprimir }) {
+function VistaLibroVentas({ ventas, res, buscar, setBuscar, filtro, setFiltro, alEditar, alNueva, alEscanear, alCsv, alImprimir }) {
   return (
     <div className="fs-libro">
       <div className="fs-toolbar">
@@ -696,6 +726,7 @@ function VistaLibroVentas({ ventas, res, buscar, setBuscar, filtro, setFiltro, a
           ))}
         </div>
         <div className="fs-toolbar__acc">
+          <button type="button" className="ld-btn fs-btn-sm fs-btn-ia" onClick={alEscanear}><FiCpu aria-hidden="true" /> Leer PDF IA</button>
           <button type="button" className="ld-btn fs-btn-sm" onClick={alCsv}><FiDownload aria-hidden="true" /> Excel / CSV</button>
           <button type="button" className="ld-btn fs-btn-sm" onClick={alImprimir}><FiPrinter aria-hidden="true" /> PDF SENIAT</button>
           <button type="button" className="ld-btn ld-btn--primario fs-btn-sm" onClick={alNueva}><FiPlus aria-hidden="true" /> Nueva venta</button>
@@ -794,7 +825,7 @@ function VistaLibroVentas({ ventas, res, buscar, setBuscar, filtro, setFiltro, a
 }
 
 // ── PESTAÑA 3: LIBRO DE COMPRAS SENIAT ───────────────────────────────────────────────────────────────────────
-function VistaLibroCompras({ compras, res, buscar, setBuscar, filtro, setFiltro, alEditar, alNueva, alCsv, alImprimir }) {
+function VistaLibroCompras({ compras, res, buscar, setBuscar, filtro, setFiltro, alEditar, alNueva, alEscanear, alCsv, alImprimir }) {
   return (
     <div className="fs-libro">
       <div className="fs-toolbar">
@@ -810,6 +841,7 @@ function VistaLibroCompras({ compras, res, buscar, setBuscar, filtro, setFiltro,
           ))}
         </div>
         <div className="fs-toolbar__acc">
+          <button type="button" className="ld-btn fs-btn-sm fs-btn-ia" onClick={alEscanear}><FiCpu aria-hidden="true" /> Leer PDF IA</button>
           <button type="button" className="ld-btn fs-btn-sm" onClick={alCsv}><FiDownload aria-hidden="true" /> Excel / CSV</button>
           <button type="button" className="ld-btn fs-btn-sm" onClick={alImprimir}><FiPrinter aria-hidden="true" /> PDF SENIAT</button>
           <button type="button" className="ld-btn ld-btn--primario fs-btn-sm" onClick={alNueva}><FiPlus aria-hidden="true" /> Nueva compra</button>
