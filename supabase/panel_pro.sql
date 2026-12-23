@@ -208,17 +208,17 @@ create table if not exists web_bonding.notificaciones (
   id         uuid primary key default gen_random_uuid(),
   usuario_id uuid not null references auth.users (id) on delete cascade,
   actor_id   uuid references auth.users (id) on delete set null,
-  tipo       text not null check (tipo in ('tarea_asignada', 'tarea_estado', 'tarea_completada', 'tarea_comentario', 'lead_nuevo', 'pago_recordatorio', 'sistema', 'prueba')),
+  tipo       text not null check (tipo in ('tarea_asignada', 'tarea_estado', 'tarea_completada', 'tarea_comentario', 'tarea_recordatorio', 'nota_pendiente', 'lead_nuevo', 'pago_recordatorio', 'sistema', 'prueba')),
   titulo     text not null check (length(btrim(titulo)) between 1 and 140),
   cuerpo     text check (cuerpo is null or length(cuerpo) <= 400),
   ruta       text not null default '/admin/tareas',
   leida_en   timestamptz,
   created_at timestamptz not null default now()
 );
--- Actualizar constraint en instalaciones existentes para aceptar tarea_estado y tarea_completada
+-- Actualizar constraint en instalaciones existentes para aceptar tarea_estado, tarea_completada, tarea_recordatorio y nota_pendiente
 alter table web_bonding.notificaciones drop constraint if exists notificaciones_tipo_check;
 alter table web_bonding.notificaciones add constraint notificaciones_tipo_check
-  check (tipo in ('tarea_asignada', 'tarea_estado', 'tarea_completada', 'tarea_comentario', 'lead_nuevo', 'pago_recordatorio', 'sistema', 'prueba'));
+  check (tipo in ('tarea_asignada', 'tarea_estado', 'tarea_completada', 'tarea_comentario', 'tarea_recordatorio', 'nota_pendiente', 'lead_nuevo', 'pago_recordatorio', 'sistema', 'prueba'));
 create index if not exists notificaciones_usuario on web_bonding.notificaciones (usuario_id, created_at desc);
 
 create table if not exists web_bonding.push_suscripciones (
@@ -248,8 +248,8 @@ as $$
 declare
   v_secret text;
 begin
-  -- Las pruebas manuales se despachan de forma síncrona desde la función «notificaciones» para reportar el resultado exacto
-  if new.tipo = 'prueba' then return new; end if;
+  -- Las pruebas manuales y recordatorios de tareas se despachan de forma síncrona desde la función «notificaciones»
+  if new.tipo in ('prueba', 'tarea_recordatorio') then return new; end if;
   -- Solo llama a la Edge Function si el destinatario tiene al menos una suscripción Web Push activa
   if not exists (select 1 from web_bonding.push_suscripciones ps where ps.usuario_id = new.usuario_id) then
     return new;

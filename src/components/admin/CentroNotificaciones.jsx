@@ -2,9 +2,10 @@
 // Centro de Notificaciones in-app (campana) + control de notificaciones Web Push reales (PWA / navegador).
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { FiBell, FiBellOff, FiCheck, FiCheckCircle, FiSend, FiX } from 'react-icons/fi';
+import { FiBell, FiBellOff, FiCheck, FiCheckCircle, FiCheckSquare, FiSend, FiX } from 'react-icons/fi';
 import {
-  activarPush, desactivarPush, enviarPushPrueba, listarNotificaciones, marcarNotificacionesLeidas, obtenerEstadoPush,
+  activarPush, desactivarPush, enviarPushPrueba, enviarResumenPendientesPush,
+  listarNotificaciones, marcarNotificacionesLeidas, obtenerEstadoPush,
 } from '../../lib/pwa';
 
 const haceTexto = (iso) => {
@@ -84,6 +85,24 @@ export default function CentroNotificaciones({ abierto, cerrar, aqui, alActualiz
     setOcupadoPush(false);
   };
 
+  const recordarPendientesAhora = async () => {
+    setOcupadoPush(true); setMsg(''); setErr('');
+    try {
+      const r = await enviarResumenPendientesPush();
+      if (!r.notificaciones) {
+        setMsg('¡Al día! No tienes tareas ni notas pendientes por recordar.');
+      } else {
+        setMsg(r.enviados > 0
+          ? `Resumen de pendientes enviado (${r.notificaciones} aviso${r.notificaciones === 1 ? '' : 's'} · ${r.enviados} entrega${r.enviados === 1 ? '' : 's'} push).`
+          : `Resumen guardado en la campana (${r.notificaciones} aviso${r.notificaciones === 1 ? '' : 's'}). Activa push arriba para recibirlo en el dispositivo.`);
+      }
+      await cargar();
+    } catch (e) {
+      setErr(e.message || 'No se pudo enviar el resumen de pendientes.');
+    }
+    setOcupadoPush(false);
+  };
+
   const leerTodas = async () => {
     await marcarNotificacionesLeidas(null).catch(() => {});
     await cargar();
@@ -122,8 +141,8 @@ export default function CentroNotificaciones({ abierto, cerrar, aqui, alActualiz
                 {push.necesitaInstalarIOS
                   ? 'En iPhone: toca Compartir → «Añadir a pantalla de inicio» y abre la app para activar push.'
                   : push.suscrito
-                    ? 'Te avisamos al instante por tareas asignadas, cambios de estado, tareas completadas, comentarios, leads y pagos.'
-                    : 'Actívalas para recibir avisos incluso con la app cerrada.'}
+                    ? 'Recibes avisos al instante por tareas, notas, comentarios, leads y pagos + recordatorio diario de pendientes (9:00 a.m. y 3:00 p.m.).'
+                    : 'Actívalas para recibir avisos y recordatorios diarios de tareas pendientes incluso con la app cerrada.'}
               </span>
             </div>
           </div>
@@ -131,6 +150,10 @@ export default function CentroNotificaciones({ abierto, cerrar, aqui, alActualiz
             <button type="button" className={`ld-btn${push.suscrito ? '' : ' ld-btn--primario'}`}
               disabled={ocupadoPush} onClick={togglePush}>
               {push.suscrito ? <><FiBellOff aria-hidden="true" /> Desactivar</> : <><FiBell aria-hidden="true" /> Activar push</>}
+            </button>
+            <button type="button" className="ld-btn" disabled={ocupadoPush} onClick={recordarPendientesAhora}
+              title="Enviar ahora un push con tus tareas y notas pendientes">
+              <FiCheckSquare aria-hidden="true" /> Pendientes
             </button>
             <button type="button" className="ld-btn" disabled={ocupadoPush} onClick={probar}>
               <FiSend aria-hidden="true" /> Probar

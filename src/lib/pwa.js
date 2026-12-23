@@ -135,6 +135,20 @@ export async function enviarPushPrueba() {
   return j;
 }
 
+export async function enviarResumenPendientesPush() {
+  if (DEMO) return { ok: true, notificaciones: 1, enviados: 1 };
+  const { data } = await supabaseR4.auth.getSession();
+  const token = data.session?.access_token ?? '';
+  const r = await fetch(NOTI_URL, {
+    method: 'POST',
+    headers: { apikey: ANON, authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ accion: 'recordar_pendientes' }),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `Error ${r.status}`);
+  return j;
+}
+
 // ── Bandeja in-app (campana) ────────────────────────────────────────────────────────────────────────────────
 let DEMO_NOTIS = [
   { id: 'n1', tipo: 'tarea_asignada', titulo: 'Nueva tarea asignada', cuerpo: '[ViaGO] Entregar 1.º avance App Dueño y Chofer', ruta: '/admin/tareas', leida_en: null, created_at: new Date().toISOString() },

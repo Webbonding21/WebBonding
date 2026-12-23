@@ -63,6 +63,8 @@
 .nc-item__dot.is-tipo-tarea_estado { background: var(--electric); }
 .nc-item__dot.is-tipo-tarea_asignada { background: #7B2FBE; }
 .nc-item__dot.is-tipo-tarea_comentario { background: #0891B2; }
+.nc-item__dot.is-tipo-tarea_recordatorio { background: #F59E0B; }
+.nc-item__dot.is-tipo-nota_pendiente { background: #8B5CF6; }
 .nc-item__dot.is-tipo-lead_nuevo { background: var(--coral); }
 .nc-item__dot.is-tipo-pago_recordatorio { background: #D97706; }
 .nc-item:not(.is-nueva) .nc-item__dot { opacity: .35; }
