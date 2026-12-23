@@ -143,7 +143,7 @@ export default function FiscalEscanerIA({
       setEstadoProceso(
         paginas.length === 1
           ? 'Analizando el documento con IA fiscal SENIAT…'
-          : `Analizando ${paginas.length} páginas en paralelo con IA fiscal SENIAT…`,
+          : `Analizando ${paginas.length} páginas con IA fiscal SENIAT…`,
       );
 
       const resp = await analizarDocumentosFiscalesConIA(paginas);

@@ -1,7 +1,7 @@
 // Función de Supabase «fiscal-ia» (webbonding.net/admin/fiscal):
 // Analiza facturas (ventas emitidas, compras/gastos recibidos) y comprobantes de retención
 // (IVA 75%/100% e ISLR 2%/3%/5%) desde PDFs (convertidos a imagen + texto digital) o fotos
-// usando Groq Vision (Llama 4 Maverick / Scout con autodescubrimiento de modelos activos)
+// usando Groq Vision (Qwen 3.8 27B / Qwen 3.6 27B con autodescubrimiento de modelos activos)
 // y cruza automáticamente con web_bonding.configuracion_fiscal, terceros_fiscales, libro_ventas y libro_compras.
 //
 // Se publica con:
@@ -104,6 +104,17 @@ function soloDigitosSinCeros(s: unknown): string {
   return d || '0';
 }
 
+function fechaDbYmd(v: unknown): string {
+  if (!v) return '';
+  if (v instanceof Date && !Number.isNaN(v.getTime())) {
+    return v.toISOString().slice(0, 10);
+  }
+  const s = String(v).trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  const d = new Date(s);
+  return Number.isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 10);
+}
+
 function normalizarFecha(raw: unknown): string {
   const s = String(raw ?? '').trim();
   if (!s) return '';
@@ -134,33 +145,54 @@ function limpiarNumDoc(raw: unknown): string {
   return String(raw ?? '').trim().replace(/^(?:N[°º.]?\s*|FAC\.?\s*)/i, '').trim().slice(0, 25);
 }
 
-// ── Autodescubrimiento de modelos de visión activos en Groq ─────────────────────────────────────────────────
+// ── Autodescubrimiento de modelos activos en Groq (Visión + Texto digital) ──────────────────────────────────
 
-async function obtenerModelosVisionGroq(groqKey: string): Promise<string[]> {
-  const porDefecto = [
+async function obtenerModelosGroq(groqKey: string): Promise<{ vision: string[]; texto: string[]; disponibles: string[] }> {
+  const prefVision = [
+    'qwen/qwen3.8-27b',
+    'qwen/qwen3.6-27b',
+    'qwen/qwen3.5-27b',
     'meta-llama/llama-4-maverick-17b-128e-instruct',
     'meta-llama/llama-4-scout-17b-16e-instruct',
   ];
+  const prefTexto = [
+    'openai/gpt-oss-120b',
+    'openai/gpt-oss-20b',
+    'qwen/qwen3.8-27b',
+  ];
+  const defVision = ['qwen/qwen3.8-27b'];
+  const defTexto = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'];
   try {
     const r = await fetch('https://api.groq.com/openai/v1/models', {
       headers: { authorization: `Bearer ${groqKey}` },
     });
-    if (!r.ok) return porDefecto;
+    if (!r.ok) return { vision: defVision, texto: defTexto, disponibles: [] };
     const j = await r.json();
-    const ids: string[] = (j?.data ?? []).map((m: { id?: string }) => String(m.id ?? ''));
+    const ids: string[] = (j?.data ?? []).map((m: { id?: string }) => String(m.id ?? '')).filter(Boolean);
     const set = new Set(ids);
-    const ordenados: string[] = [];
-    for (const pref of ['meta-llama/llama-4-maverick-17b-128e-instruct', 'meta-llama/llama-4-scout-17b-16e-instruct']) {
-      if (set.has(pref)) ordenados.push(pref);
-    }
+
+    const vision: string[] = [];
+    for (const pref of prefVision) if (set.has(pref)) vision.push(pref);
     for (const id of ids) {
-      if (/maverick|scout|vision|vl/i.test(id) && !ordenados.includes(id)) {
-        ordenados.push(id);
+      if (
+        /(?:qwen3\.[5-9]|qwen4|vision|vl|maverick|scout)/i.test(id)
+        && !/(?:guard|whisper|tts|playai|orpheus|safeguard|embed)/i.test(id)
+        && !vision.includes(id)
+      ) {
+        vision.push(id);
       }
     }
-    return ordenados.length > 0 ? ordenados : porDefecto;
+
+    const texto: string[] = [];
+    for (const pref of prefTexto) if (set.has(pref)) texto.push(pref);
+
+    return {
+      vision: vision.length > 0 ? vision : defVision,
+      texto: texto.length > 0 ? texto : defTexto,
+      disponibles: ids,
+    };
   } catch {
-    return porDefecto;
+    return { vision: defVision, texto: defTexto, disponibles: [] };
   }
 }
 
@@ -195,8 +227,9 @@ REGLAS CRÍTICAS DE LECTURA (VENEZUELA):
   * En comprobantes de retención: distingue claramente el "N° DE COMPROBANTE" (ej. "20261200005841", "20261200000731", "0142", "0145") del "N° DE FACTURA" afectada (ej. "000012", "000005", "000011").
 - MONTOS IMPRESOS: Copia EXACTAMENTE los montos impresos en el documento (base imponible, exento, alícuota IVA, IVA, total con IVA, IGTF 3% si existe, monto retenido). No inventes cifras.
 - CATEGORÍA DE GASTO (solo para "compra"): elige una de: ${CATEGORIAS_GASTO.join(' | ')}.
+- CONCISIÓN ESTRICTA: devuelve JSON compacto EN UNA SOLA LÍNEA y OMITE todas las claves que estén vacías (""), sean 0 o false; incluye ÚNICAMENTE los campos con valor real. "descripcion" <80 caracteres; "observaciones_ia" solo si hay una anomalía real (<80 caracteres).
 
-Devuelve ÚNICAMENTE un JSON estricto (sin markdown ni texto adicional) con esta estructura exacta:
+Devuelve ÚNICAMENTE un JSON estricto (sin markdown ni texto adicional) usando estas claves (omitiendo las vacías o en cero):
 {
   "clasificacion": "venta" | "compra" | "retencion_iva" | "retencion_islr" | "otro",
   "confianza": "alta" | "media" | "baja",
@@ -233,9 +266,9 @@ Devuelve ÚNICAMENTE un JSON estricto (sin markdown ni texto adicional) con esta
 }
 
 function extraerJsonDeTexto(crudo: string): Record<string, unknown> | null {
-  const txt = String(crudo ?? '').trim();
-  if (!txt) return null;
-  const bloque = txt.match(/```(?:json)?\s*([\s\S]*?)```/i)?.[1]?.trim() ?? txt;
+  const sinThink = String(crudo ?? '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  if (!sinThink) return null;
+  const bloque = sinThink.match(/```(?:json)?\s*([\s\S]*?)```/i)?.[1]?.trim() ?? sinThink;
   const i = bloque.indexOf('{');
   const f = bloque.lastIndexOf('}');
   if (i < 0 || f <= i) return null;
@@ -246,56 +279,155 @@ function extraerJsonDeTexto(crudo: string): Record<string, unknown> | null {
   }
 }
 
-async function analizarPaginaConGroq(
+function extraerEsperaSegundos(r: Response, bodyText: string): number {
+  const hdr = Number(r.headers.get('retry-after') ?? '');
+  if (Number.isFinite(hdr) && hdr > 0) return hdr;
+  const m = bodyText.match(/try again in\s+(\d+(?:\.\d+)?)\s*(ms|s)/i);
+  if (m) {
+    const v = Number(m[1]);
+    return m[2].toLowerCase() === 'ms' ? v / 1000 : v;
+  }
+  return 0;
+}
+
+async function invocarChatGroq(
   groqKey: string,
-  modelos: string[],
-  promptSistema: string,
-  pagina: { imagen: string; texto_pdf?: string; nombre_archivo?: string; pagina?: number },
-): Promise<{ ok: true; datos: Record<string, unknown>; modelo: string } | { ok: false; error: string }> {
-  const pistaTexto = String(pagina.texto_pdf ?? '').trim().slice(0, 6000);
-  const textoUsuario = [
-    `Analiza este documento fiscal venezolano (archivo: ${pagina.nombre_archivo || 'documento'}, página ${pagina.pagina || 1}).`,
-    pistaTexto
-      ? `\nTexto digital extraído del PDF (úsalo como apoyo de lectura, pero valida siempre títulos, sellos y cifras contra la imagen):\n"""\n${pistaTexto}\n"""`
-      : '\nEl PDF/archivo es una imagen escaneada sin texto seleccionable: lee cada campo directamente de la imagen con máxima precisión.',
-  ].join('\n');
-
-  let ultimoError = 'No hubo respuesta del modelo de visión.';
-
-  for (const model of modelos) {
-    const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+  payload: Record<string, unknown>,
+): Promise<{ ok: boolean; status: number; text: string }> {
+  const enviar = () =>
+    fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
       headers: {
         authorization: `Bearer ${groqKey}`,
         'content-type': 'application/json',
       },
-      body: JSON.stringify({
-        model,
-        temperature: 0.05,
-        max_tokens: 1400,
-        messages: [
-          { role: 'system', content: promptSistema },
-          {
-            role: 'user',
-            content: [
-              { type: 'text', text: textoUsuario },
-              { type: 'image_url', image_url: { url: pagina.imagen } },
-            ],
-          },
-        ],
-      }),
+      body: JSON.stringify(payload),
     });
 
+  for (let intento = 0; intento < 2; intento++) {
+    const r = await enviar();
+    const text = await r.text().catch(() => '');
+    if (r.ok || r.status !== 429) {
+      return { ok: r.ok, status: r.status, text };
+    }
+    // En 429, esperar exactamente el tiempo sugerido por Groq si cabe en la ventana (≤ 45s)
+    const espera = extraerEsperaSegundos(r, text);
+    if (intento === 0 && espera > 0 && espera <= 45) {
+      await new Promise((res) => setTimeout(res, Math.ceil((espera + 1.0) * 1000)));
+      continue;
+    }
+    return { ok: false, status: 429, text };
+  }
+  return { ok: false, status: 429, text: '' };
+}
+
+async function analizarPaginaConGroq(
+  groqKey: string,
+  modelosVision: string[],
+  modelosTexto: string[],
+  promptSistema: string,
+  pagina: { imagen: string; texto_pdf?: string; nombre_archivo?: string; pagina?: number },
+): Promise<{ ok: true; datos: Record<string, unknown>; modelo: string } | { ok: false; error: string }> {
+  const pistaTexto = String(pagina.texto_pdf ?? '').trim().slice(0, 6500);
+  const tieneTextoDigitalRico = pistaTexto.length >= 140
+    && /\d/.test(pistaTexto)
+    && /(?:rif|factura|comprobante|retenci|seniat|iva|islr|total|base)/i.test(pistaTexto);
+
+  // 1) Ruta rápida para PDFs digitales con capa de texto limpia: usa modelo de texto de alto cupo
+  //    (no consume la cuota OTPM de Visión y lee cifras/RIFs con 100% fidelidad de caracteres).
+  if (tieneTextoDigitalRico) {
+    const msgTexto = [
+      { role: 'system', content: promptSistema },
+      {
+        role: 'user',
+        content: `Analiza este documento fiscal venezolano extraído de PDF digital (archivo: ${pagina.nombre_archivo || 'documento'}, página ${pagina.pagina || 1}).\n\nTexto completo del PDF:\n"""\n${pistaTexto}\n"""`,
+      },
+    ];
+    for (const model of modelosTexto) {
+      const esGptOss = /^openai\/gpt-oss/i.test(model);
+      const payload: Record<string, unknown> = {
+        model,
+        temperature: 0.05,
+        max_completion_tokens: esGptOss ? 1400 : 700,
+        messages: msgTexto,
+        response_format: { type: 'json_object' },
+        ...(esGptOss ? { reasoning_effort: 'low' } : {}),
+      };
+      const r = await invocarChatGroq(groqKey, payload);
+      if (r.ok) {
+        const resp = JSON.parse(r.text || '{}');
+        const parsed = extraerJsonDeTexto(String(resp?.choices?.[0]?.message?.content ?? ''));
+        if (parsed && parsed.clasificacion !== 'otro' && parsed.confianza !== 'baja') {
+          return { ok: true, datos: parsed, modelo: `${model} (texto PDF)` };
+        }
+      }
+    }
+  }
+
+  // 2) Ruta de Visión Multimodal (PDFs escaneados, fotos o respaldo si el texto digital no bastó)
+  const textoUsuario = [
+    `Analiza este documento fiscal venezolano (archivo: ${pagina.nombre_archivo || 'documento'}, página ${pagina.pagina || 1}).`,
+    pistaTexto
+      ? `\nTexto digital extraído del PDF (valida títulos, sellos y cifras contra la imagen):\n"""\n${pistaTexto}\n"""`
+      : '\nImagen escaneada o foto: lee cada campo directamente de la imagen con máxima precisión.',
+  ].join('\n');
+
+  const messages = [
+    { role: 'system', content: promptSistema },
+    {
+      role: 'user',
+      content: [
+        { type: 'text', text: textoUsuario },
+        { type: 'image_url', image_url: { url: pagina.imagen } },
+      ],
+    },
+  ];
+
+  let ultimoError = 'No hubo respuesta del modelo de visión.';
+
+  for (const model of modelosVision) {
+    const esQwenRazonador = /^qwen\/qwen(?:3\.[5-9]|4)/i.test(model);
+    // reasoning_effort: 'none' + JSON compacto omitiendo vacíos mantiene cada página en ~140-200 tokens de salida
+    const payload: Record<string, unknown> = {
+      model,
+      temperature: 0.05,
+      max_completion_tokens: 480,
+      messages,
+      response_format: { type: 'json_object' },
+      ...(esQwenRazonador ? { reasoning_effort: 'none' } : {}),
+    };
+
+    let r = await invocarChatGroq(groqKey, payload);
+
+    // Si el modelo rechaza response_format (HTTP 400), reintentar manteniendo reasoning_effort: 'none'
+    if (r.status === 400) {
+      r = await invocarChatGroq(groqKey, {
+        model,
+        temperature: 0.05,
+        max_completion_tokens: 480,
+        messages,
+        ...(esQwenRazonador ? { reasoning_effort: 'none' } : {}),
+      });
+    }
+
     if (r.ok) {
-      const resp = await r.json().catch(() => ({}));
-      const contenido = String(resp?.choices?.[0]?.message?.content ?? '');
+      const resp = JSON.parse(r.text || '{}');
+      const choice = resp?.choices?.[0] ?? {};
+      const contenido = String(choice?.message?.content ?? '');
       const parsed = extraerJsonDeTexto(contenido);
-      if (parsed) return { ok: true, datos: parsed, modelo: model };
-      ultimoError = `El modelo ${model} devolvió una respuesta no estructurada.`;
+      if (parsed) {
+        const compTokens = Number(resp?.usage?.completion_tokens ?? 0);
+        console.log(`fiscal-ia vision ok: model=${model} completion_tokens=${compTokens}`);
+        return { ok: true, datos: parsed, modelo: model };
+      }
+      const fin = String(choice?.finish_reason ?? 'unknown');
+      const compTokens = Number(resp?.usage?.completion_tokens ?? 0);
+      ultimoError = `El modelo ${model} devolvió respuesta incompleta (finish=${fin}, tokens=${compTokens}). Reintenta con una imagen más nítida.`;
+    } else if (r.status === 429) {
+      ultimoError = 'Groq alcanzó el límite momentáneo de lectura por minuto. Espera ~30 segundos y vuelve a subir el archivo (o sube menos páginas a la vez).';
+      break;
     } else {
-      const body = await r.text().catch(() => '');
-      ultimoError = `Groq (${model}) HTTP ${r.status}: ${body.slice(0, 200)}`;
-      if (r.status === 429) break;
+      ultimoError = `Groq (${model}) HTTP ${r.status}: ${r.text.slice(0, 220)}`;
     }
   }
 
@@ -477,9 +609,10 @@ function postProcesarDocumento(
     }) ?? null;
 
     if (ventaAsociada) {
-      if (facturaFechaEnComp && ventaAsociada.fecha_emision && String(ventaAsociada.fecha_emision).slice(0, 10) !== facturaFechaEnComp) {
+      const fechaVentaYmd = fechaDbYmd(ventaAsociada.fecha_emision);
+      if (facturaFechaEnComp && fechaVentaYmd && fechaVentaYmd !== facturaFechaEnComp) {
         alertas.push(
-          `El comprobante indica fecha de emisión ${facturaFechaEnComp}, pero la factura ${ventaAsociada.numero_documento} en el sistema tiene fecha ${String(ventaAsociada.fecha_emision).slice(0, 10)}.`,
+          `El comprobante indica fecha de emisión ${facturaFechaEnComp}, pero la factura ${ventaAsociada.numero_documento} en el sistema tiene fecha ${fechaVentaYmd}.`,
         );
       }
       if (clasificacion === 'retencion_iva' && Number(ventaAsociada.iva_retenido) > 0) {
@@ -592,7 +725,7 @@ function postProcesarDocumento(
       ? {
           id: ventaAsociada.id,
           periodo_fiscal: ventaAsociada.periodo_fiscal,
-          fecha_emision: String(ventaAsociada.fecha_emision ?? '').slice(0, 10),
+          fecha_emision: fechaDbYmd(ventaAsociada.fecha_emision),
           numero_documento: ventaAsociada.numero_documento,
           numero_control: ventaAsociada.numero_control,
           tercero_id: ventaAsociada.tercero_id,
@@ -611,9 +744,7 @@ function postProcesarDocumento(
           total_ventas_con_iva: Number(ventaAsociada.total_ventas_con_iva ?? 0),
           iva_retenido: Number(ventaAsociada.iva_retenido ?? 0),
           numero_comprobante_retencion: ventaAsociada.numero_comprobante_retencion ?? '',
-          fecha_comprobante_retencion: ventaAsociada.fecha_comprobante_retencion
-            ? String(ventaAsociada.fecha_comprobante_retencion).slice(0, 10)
-            : '',
+          fecha_comprobante_retencion: fechaDbYmd(ventaAsociada.fecha_comprobante_retencion),
           islr_retenido: Number(ventaAsociada.islr_retenido ?? 0),
           numero_comprobante_islr: ventaAsociada.numero_comprobante_islr ?? '',
         }
@@ -622,7 +753,7 @@ function postProcesarDocumento(
       ? {
           id: duplicadoExistente.id,
           periodo_fiscal: duplicadoExistente.periodo_fiscal,
-          fecha_emision: String(duplicadoExistente.fecha_emision ?? '').slice(0, 10),
+          fecha_emision: fechaDbYmd(duplicadoExistente.fecha_emision),
           numero_documento: duplicadoExistente.numero_documento,
         }
       : null,
@@ -662,8 +793,8 @@ Deno.serve(async (req: Request) => {
     }
 
     // Cargar contexto real desde PostgreSQL en paralelo con el descubrimiento de modelos Groq
-    const [modelos, [cfgRow], terceros, ventas, compras] = await Promise.all([
-      obtenerModelosVisionGroq(groqKey),
+    const [groqInfo, [cfgRow], terceros, ventas, compras] = await Promise.all([
+      obtenerModelosGroq(groqKey),
       db()`select razon_social, rif, alicuota_iva_general, tasa_bcv_referencia from web_bonding.configuracion_fiscal limit 1`,
       db()`select id, rif, nombre_razon_social, tipo_tercero, direccion_fiscal, telefono, es_contribuyente_especial, porcentaje_retencion_iva, porcentaje_retencion_islr from web_bonding.terceros_fiscales order by nombre_razon_social asc`,
       db()`select v.*, t.nombre_razon_social as tercero_nombre, t.rif as tercero_rif from web_bonding.libro_ventas v left join web_bonding.terceros_fiscales t on t.id = v.tercero_id order by v.fecha_emision desc, v.numero_documento desc limit 200`,
@@ -679,38 +810,39 @@ Deno.serve(async (req: Request) => {
 
     const promptSistema = construirPromptSistema(empresa);
 
-    // Analizar las páginas en paralelo (máximo 6 por lote)
-    const resultados = await Promise.all(
-      paginasRaw.map(async (p: { imagen: string; texto_pdf?: string; nombre_archivo?: string; pagina?: number }, idx: number) => {
-        const meta = {
-          nombre_archivo: String(p.nombre_archivo ?? `documento-${idx + 1}`),
-          pagina: Number(p.pagina ?? idx + 1),
-        };
-        const res = await analizarPaginaConGroq(groqKey, modelos, promptSistema, {
-          imagen: String(p.imagen),
-          texto_pdf: String(p.texto_pdf ?? ''),
-          nombre_archivo: meta.nombre_archivo,
-          pagina: meta.pagina,
+    // Procesar secuencialmente para no chocar el tope OTPM de Visión (y permitir auto-espera si hay 429)
+    const resultados: Array<Record<string, unknown>> = [];
+    for (let idx = 0; idx < paginasRaw.length; idx++) {
+      const p = paginasRaw[idx] as { imagen: string; texto_pdf?: string; nombre_archivo?: string; pagina?: number };
+      const meta = {
+        nombre_archivo: String(p.nombre_archivo ?? `documento-${idx + 1}`),
+        pagina: Number(p.pagina ?? idx + 1),
+      };
+      const res = await analizarPaginaConGroq(groqKey, groqInfo.vision, groqInfo.texto, promptSistema, {
+        imagen: String(p.imagen),
+        texto_pdf: String(p.texto_pdf ?? ''),
+        nombre_archivo: meta.nombre_archivo,
+        pagina: meta.pagina,
+      });
+      if (!res.ok) {
+        resultados.push({
+          ok: false,
+          origen_archivo: meta.nombre_archivo,
+          origen_pagina: meta.pagina,
+          error: res.error,
         });
-        if (!res.ok) {
-          return {
-            ok: false,
-            origen_archivo: meta.nombre_archivo,
-            origen_pagina: meta.pagina,
-            error: res.error,
-          };
-        }
-        return {
+      } else {
+        resultados.push({
           ok: true,
           modelo: res.modelo,
           ...postProcesarDocumento(res.datos, meta, empresa, terceros, ventas, compras),
-        };
-      }),
-    );
+        });
+      }
+    }
 
     const exitosos = resultados.filter((r) => r.ok);
     if (exitosos.length === 0) {
-      const primerError = (resultados[0] as { error?: string })?.error ?? 'No se pudo analizar el documento.';
+      const primerError = String((resultados[0] as { error?: string })?.error ?? 'No se pudo analizar el documento.');
       return json({ error: primerError }, 502);
     }
 
@@ -718,7 +850,7 @@ Deno.serve(async (req: Request) => {
     const ventasCatalogo = ventas.slice(0, 80).map((v) => ({
       id: v.id,
       periodo_fiscal: v.periodo_fiscal,
-      fecha_emision: String(v.fecha_emision ?? '').slice(0, 10),
+      fecha_emision: fechaDbYmd(v.fecha_emision),
       numero_documento: v.numero_documento,
       numero_control: v.numero_control,
       tercero_id: v.tercero_id,
@@ -737,16 +869,14 @@ Deno.serve(async (req: Request) => {
       total_ventas_con_iva: Number(v.total_ventas_con_iva ?? 0),
       iva_retenido: Number(v.iva_retenido ?? 0),
       numero_comprobante_retencion: v.numero_comprobante_retencion ?? '',
-      fecha_comprobante_retencion: v.fecha_comprobante_retencion
-        ? String(v.fecha_comprobante_retencion).slice(0, 10)
-        : '',
+      fecha_comprobante_retencion: fechaDbYmd(v.fecha_comprobante_retencion),
       islr_retenido: Number(v.islr_retenido ?? 0),
       numero_comprobante_islr: v.numero_comprobante_islr ?? '',
     }));
 
     return json({
       ok: true,
-      modelo: (exitosos[0] as { modelo?: string })?.modelo ?? modelos[0],
+      modelo: (exitosos[0] as { modelo?: string })?.modelo ?? groqInfo.vision[0],
       empresa,
       documentos: resultados,
       ventas_catalogo: ventasCatalogo,
