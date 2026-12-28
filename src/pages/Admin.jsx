@@ -14,6 +14,7 @@ import Inicio from '../components/admin/Inicio';
 import Coleccion from '../components/admin/Coleccion';
 import Equipo from '../components/admin/Equipo';
 import Contratos from '../components/admin/Contratos';
+import Cotizaciones from '../components/admin/Cotizaciones';
 import Fiscal from '../components/admin/Fiscal';
 import Finanzas from '../components/admin/Finanzas';
 import LinksPago from '../components/admin/LinksPago';
@@ -405,7 +406,7 @@ function Panel({ sesion, acceso, recargarAcceso, tema, alternarTema }) {
           </div>
         </header>
 
-        <main className={`pn-main${seccion.vista === 'tareas' || seccion.vista === 'notas' || seccion.vista === 'fiscal' || seccion.vista === 'finanzas' || seccion.vista === 'pagos' ? ' pn-main--ancho' : ''}`} key={seccion.id}>
+        <main className={`pn-main${seccion.vista === 'tareas' || seccion.vista === 'notas' || seccion.vista === 'fiscal' || seccion.vista === 'finanzas' || seccion.vista === 'pagos' || seccion.vista === 'cotizaciones' ? ' pn-main--ancho' : ''}`} key={seccion.id}>
           {pushEstado && !pushEstado.suscrito && !bannerPushCerrado && (pushEstado.soportado || pushEstado.necesitaInstalarIOS) && (
             <div className={`pn-push-banner${pushEstado.permiso === 'denied' ? ' is-warn' : ''}`} role="region" aria-label="Activar notificaciones Push">
               <div className="pn-push-banner__izq">
@@ -456,7 +457,8 @@ function Panel({ sesion, acceso, recargarAcceso, tema, alternarTema }) {
                 : seccion.vista === 'leads' ? <PanelLeads rol={rol} alCambiar={refrescar} />
                 : seccion.vista === 'equipo' ? <Equipo yo={sesion.user?.id} alCambiarRoles={recargarAcceso} />
                   : seccion.vista === 'contratos' ? <Contratos />
-                    : seccion.vista === 'fiscal' ? <Fiscal />
+                    : seccion.vista === 'cotizaciones' ? <Cotizaciones />
+                      : seccion.vista === 'fiscal' ? <Fiscal />
                       : seccion.vista === 'finanzas' ? <Finanzas />
                         : seccion.vista === 'pagos' ? <LinksPago alCambiar={refrescar} />
                           : <Coleccion seccion={seccion} alCambiar={refrescar} />}

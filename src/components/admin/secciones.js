@@ -207,11 +207,12 @@ export const SECCIONES = [
       mini: { texto: d.icon || '' }, extra: tarifa ? usd((Number(d.hours) || 0) * tarifa + (Number(d.extras) || 0)) : '',
     }),
   },
+  { id: 'cotizaciones', grupo: 'ventas', nombre: 'Cotizaciones IA', icono: FiFileText, vista: 'cotizaciones', roles: ['admin', 'ventas'] },
   { id: 'contratos', grupo: 'ventas', nombre: 'Contratos', icono: FiPenTool, vista: 'contratos', roles: ['admin'] },
   { id: 'fiscal', grupo: 'ventas', nombre: 'Fiscal / SENIAT', icono: FiPercent, vista: 'fiscal', roles: ['admin'] },
   { id: 'finanzas', grupo: 'ventas', nombre: 'Finanzas', icono: FiDollarSign, vista: 'finanzas', roles: ['admin'] },
   { id: 'pagos', grupo: 'ventas', nombre: 'Links de Pago', icono: FiLink2, vista: 'pagos', roles: ['admin', 'ventas'] },
-  { id: 'cotizador', grupo: 'ventas', nombre: 'Cotizador', icono: FiFileText, vista: 'enlace', ruta: '/cotizador', roles: ['admin', 'ventas'] },
+  { id: 'cotizador', grupo: 'ventas', nombre: 'Cotizador Web', icono: FiFileText, vista: 'enlace', ruta: '/cotizador', roles: ['admin', 'ventas'] },
 
   // ── Equipo ──
   { id: 'equipo', grupo: 'equipo', nombre: 'Usuarios', icono: FiUsers, vista: 'equipo', roles: ['admin'] },
