@@ -48,9 +48,47 @@ export async function obtenerConversacionAgente(conversacionId) {
     return {
       conversacion: DEMO_CONVS.find((c) => c.id === conversacionId) ?? null,
       mensajes: DEMO_MSGS[conversacionId] ?? [],
+      correos_enviados: [],
     };
   }
   return llamarAgente({ accion: 'obtener_conversacion', conversacion_id: conversacionId });
+}
+
+export async function enviarCorreoAgente({
+  para,
+  cc = '',
+  asunto,
+  cuerpo,
+  contratoCodigo = '',
+  conversacionId = null,
+  mensajeId = null,
+}) {
+  if (DEMO) {
+    return {
+      ok: true,
+      remitente: 'Web Bonding, C.A. <firmas@webbonding.net>',
+      correo: {
+        id: `demo-mail-${Date.now()}`,
+        mensaje_id: mensajeId,
+        para,
+        cc: cc || null,
+        asunto,
+        contrato_codigo: contratoCodigo || null,
+        resend_id: 'demo_resend_ok',
+        enviado_en: new Date().toISOString(),
+      },
+    };
+  }
+  return llamarAgente({
+    accion: 'enviar_correo',
+    para,
+    cc: cc || undefined,
+    asunto,
+    cuerpo,
+    contrato_codigo: contratoCodigo || undefined,
+    conversacion_id: conversacionId || undefined,
+    mensaje_id: mensajeId || undefined,
+  });
 }
 
 export async function borrarConversacionAgente(conversacionId) {

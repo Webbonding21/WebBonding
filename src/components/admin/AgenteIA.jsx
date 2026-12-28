@@ -6,12 +6,13 @@
 //   · Modo pantalla completa con historial persistente de conversaciones, fuentes citadas y dictado de voz (Whisper)
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  FiCheck, FiClock, FiCopy, FiCpu, FiDollarSign, FiFileText, FiFolder,
-  FiMaximize2, FiMessageSquare, FiMic, FiMinimize2, FiPercent, FiPlus,
+  FiCheck, FiCheckCircle, FiClock, FiCopy, FiCpu, FiDollarSign, FiEdit2, FiFileText, FiFolder,
+  FiMail, FiMaximize2, FiMessageSquare, FiMic, FiMinimize2, FiPercent, FiPlus,
   FiSend, FiSquare, FiTrash2, FiX,
 } from 'react-icons/fi';
 import {
   borrarConversacionAgente,
+  enviarCorreoAgente,
   listarConversacionesAgente,
   obtenerConversacionAgente,
   preguntarAgente,
@@ -147,7 +148,290 @@ function BloqueCopiable({ contenido, lenguaje }) {
   );
 }
 
-function MarkdownMensaje({ texto }) {
+function parsearPropuestaCorreo(texto) {
+  const raw = String(texto ?? '').trim();
+  if (!raw) return null;
+  const candidatos = [raw];
+  const ini = raw.indexOf('{');
+  const fin = raw.lastIndexOf('}');
+  if (ini !== -1 && fin > ini) candidatos.push(raw.slice(ini, fin + 1));
+  for (const c of candidatos) {
+    try {
+      const obj = JSON.parse(c);
+      if (obj && typeof obj === 'object' && !Array.isArray(obj) && (typeof obj.asunto === 'string' || typeof obj.cuerpo === 'string')) {
+        return obj;
+      }
+    } catch { /* intentar siguiente candidato */ }
+  }
+  return null;
+}
+
+function esListaCorreosValida(valor, permitirVacio = false) {
+  const s = String(valor ?? '').trim();
+  if (!s) return permitirVacio;
+  const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  return s.split(/[,;]/).map((x) => x.trim()).filter(Boolean).every((e) => emailRe.test(e));
+}
+
+function formatoHoraCorta(iso) {
+  if (!iso) return '';
+  try {
+    return new Date(iso).toLocaleString('es-VE', {
+      day: '2-digit',
+      month: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return '';
+  }
+}
+
+function TarjetaPropuestaCorreo({
+  propuesta,
+  mensajeId,
+  conversacionId,
+  envioPrevio,
+  onEnviado,
+}) {
+  const [para, setPara] = useState(String(propuesta.para ?? '').trim());
+  const [cc, setCc] = useState(
+    propuesta.cc !== undefined && propuesta.cc !== null ? String(propuesta.cc).trim() : 'webbonding21@gmail.com',
+  );
+  const [asunto, setAsunto] = useState(String(propuesta.asunto ?? '').trim());
+  const [cuerpo, setCuerpo] = useState(String(propuesta.cuerpo ?? '').trim());
+  const [editandoCuerpo, setEditandoCuerpo] = useState(false);
+  const [confirmando, setConfirmando] = useState(false);
+  const [enviando, setEnviando] = useState(false);
+  const [errorEnvio, setErrorEnvio] = useState('');
+  const [copiado, setCopiado] = useState(false);
+  const [enviadoInfo, setEnviadoInfo] = useState(envioPrevio || null);
+
+  const paraInputRef = useRef(null);
+
+  useEffect(() => {
+    if (envioPrevio) setEnviadoInfo(envioPrevio);
+  }, [envioPrevio]);
+
+  const etiqueta = String(propuesta.etiqueta ?? '').trim();
+  const contratoCodigo = String(propuesta.contrato_codigo ?? '').trim();
+  const nombreDestinatario = String(propuesta.nombre_destinatario ?? '').trim();
+  const yaEnviado = Boolean(enviadoInfo);
+
+  const copiar = async () => {
+    try {
+      const textoPlano = `Para: ${para}\n${cc ? `CC: ${cc}\n` : ''}Asunto: ${asunto}\n\n${cuerpo}`;
+      await navigator.clipboard.writeText(textoPlano);
+      setCopiado(true);
+      setTimeout(() => setCopiado(false), 1800);
+    } catch { /* sin clipboard */ }
+  };
+
+  const pedirConfirmacion = () => {
+    setErrorEnvio('');
+    if (!esListaCorreosValida(para, false)) {
+      setErrorEnvio('Ingresa un correo electrónico de destino válido antes de enviar.');
+      paraInputRef.current?.focus();
+      return;
+    }
+    if (!esListaCorreosValida(cc, true)) {
+      setErrorEnvio('El correo en copia (CC) no tiene un formato válido.');
+      return;
+    }
+    if (asunto.trim().length < 3) {
+      setErrorEnvio('Escribe un asunto claro para el correo.');
+      return;
+    }
+    if (cuerpo.trim().length < 10) {
+      setErrorEnvio('El contenido del correo está demasiado corto.');
+      return;
+    }
+    setConfirmando(true);
+  };
+
+  const confirmarEnvio = async () => {
+    setErrorEnvio('');
+    setEnviando(true);
+    try {
+      const r = await enviarCorreoAgente({
+        para: para.trim(),
+        cc: cc.trim(),
+        asunto: asunto.trim(),
+        cuerpo: cuerpo.trim(),
+        contratoCodigo,
+        conversacionId,
+        mensajeId,
+      });
+      const registro = r?.correo || {
+        id: `local-${Date.now()}`,
+        mensaje_id: mensajeId,
+        para: para.trim(),
+        cc: cc.trim() || null,
+        asunto: asunto.trim(),
+        contrato_codigo: contratoCodigo || null,
+        enviado_en: new Date().toISOString(),
+      };
+      setEnviadoInfo(registro);
+      setConfirmando(false);
+      setEditandoCuerpo(false);
+      onEnviado?.(registro);
+    } catch (e) {
+      setErrorEnvio(e.message || 'No se pudo enviar el correo vía Resend.');
+    } finally {
+      setEnviando(false);
+    }
+  };
+
+  return (
+    <div className={`ag-mail${yaEnviado ? ' is-enviado' : ''}`}>
+      <div className="ag-mail__top">
+        <div className="ag-mail__tit">
+          <span className="ag-mail__ico" aria-hidden="true">
+            {yaEnviado ? <FiCheckCircle /> : <FiMail />}
+          </span>
+          <div className="ag-mail__tit-txt">
+            <b>{etiqueta || 'Propuesta de correo formal'}</b>
+            <span>
+              {yaEnviado
+                ? `Enviado vía Resend · ${formatoHoraCorta(enviadoInfo.enviado_en)}`
+                : 'Listo para enviar desde firmas@webbonding.net · Resend'}
+            </span>
+          </div>
+        </div>
+        <div className="ag-mail__pills">
+          {contratoCodigo && <span className="ag-mail__cod">{contratoCodigo}</span>}
+          {yaEnviado ? (
+            <span className="ag-mail__estado is-ok"><FiCheck aria-hidden="true" /> Enviado</span>
+          ) : !para.trim() ? (
+            <span className="ag-mail__estado is-alerta">Falta correo</span>
+          ) : null}
+        </div>
+      </div>
+
+      <div className="ag-mail__campos">
+        <label className="ag-mail__fila">
+          <span>Para</span>
+          <input
+            ref={paraInputRef}
+            type="text"
+            inputMode="email"
+            value={para}
+            disabled={yaEnviado || enviando}
+            onChange={(e) => { setPara(e.target.value); setConfirmando(false); setErrorEnvio(''); }}
+            placeholder={nombreDestinatario ? `Correo de ${nombreDestinatario}…` : 'cliente@correo.com'}
+          />
+        </label>
+        <label className="ag-mail__fila">
+          <span>CC</span>
+          <input
+            type="text"
+            inputMode="email"
+            value={cc}
+            disabled={yaEnviado || enviando}
+            onChange={(e) => { setCc(e.target.value); setConfirmando(false); setErrorEnvio(''); }}
+            placeholder="Opcional (ej. webbonding21@gmail.com)"
+          />
+        </label>
+        <label className="ag-mail__fila">
+          <span>Asunto</span>
+          <input
+            type="text"
+            value={asunto}
+            disabled={yaEnviado || enviando}
+            onChange={(e) => { setAsunto(e.target.value); setConfirmando(false); setErrorEnvio(''); }}
+            placeholder="Asunto del correo"
+          />
+        </label>
+      </div>
+
+      <div className="ag-mail__cuerpo">
+        {editandoCuerpo && !yaEnviado ? (
+          <textarea
+            className="ag-mail__textarea"
+            rows={10}
+            value={cuerpo}
+            disabled={enviando}
+            onChange={(e) => { setCuerpo(e.target.value); setConfirmando(false); setErrorEnvio(''); }}
+          />
+        ) : (
+          <div className="ag-mail__preview">{cuerpo}</div>
+        )}
+      </div>
+
+      {errorEnvio && (
+        <div className="ag-mail__error" role="alert">{errorEnvio}</div>
+      )}
+
+      {confirmando && !yaEnviado && (
+        <div className="ag-mail__confirm">
+          <p>
+            ¿Confirmas enviar este correo vía Resend a <b>{para.trim()}</b>
+            {cc.trim() ? <> (con copia a <b>{cc.trim()}</b>)</> : null}?
+          </p>
+          <div className="ag-mail__confirm-acc">
+            <button
+              type="button"
+              className="ag-mail__btn is-primario"
+              onClick={confirmarEnvio}
+              disabled={enviando}
+            >
+              <FiSend aria-hidden="true" /> {enviando ? 'Enviando…' : 'Sí, enviar con Resend'}
+            </button>
+            <button
+              type="button"
+              className="ag-mail__btn"
+              onClick={() => setConfirmando(false)}
+              disabled={enviando}
+            >
+              Cancelar
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="ag-mail__pie">
+        <div className="ag-mail__pie-izq">
+          <button type="button" className="ag-mail__btn" onClick={copiar}>
+            {copiado ? <><FiCheck aria-hidden="true" /> Copiado</> : <><FiCopy aria-hidden="true" /> Copiar</>}
+          </button>
+          {!yaEnviado && (
+            <button
+              type="button"
+              className={`ag-mail__btn${editandoCuerpo ? ' is-activo' : ''}`}
+              onClick={() => setEditandoCuerpo((v) => !v)}
+              disabled={enviando}
+            >
+              <FiEdit2 aria-hidden="true" /> {editandoCuerpo ? 'Ver vista previa' : 'Editar texto'}
+            </button>
+          )}
+        </div>
+
+        {yaEnviado ? (
+          <span className="ag-mail__sent-ok">
+            <FiCheckCircle aria-hidden="true" /> Enviado a {enviadoInfo.para}
+          </span>
+        ) : !confirmando ? (
+          <button
+            type="button"
+            className="ag-mail__btn is-primario"
+            onClick={pedirConfirmacion}
+            disabled={enviando}
+          >
+            <FiSend aria-hidden="true" /> Enviar correo
+          </button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function MarkdownMensaje({
+  texto,
+  mensajeId,
+  conversacionId,
+  correosEnviados = [],
+  onCorreoEnviado,
+}) {
   const bloques = useMemo(() => {
     const src = String(texto ?? '').replace(/\r\n/g, '\n');
     const out = [];
@@ -255,7 +539,33 @@ function MarkdownMensaje({ texto }) {
     <div className="ag-md">
       {bloques.map((b, idx) => {
         if (b.tipo === 'hr') return <hr key={idx} className="ag-hr" />;
-        if (b.tipo === 'code') return <BloqueCopiable key={idx} contenido={b.texto} lenguaje={b.lang} />;
+        if (b.tipo === 'code') {
+          const langLow = String(b.lang || '').toLowerCase();
+          if (langLow === 'correo' || langLow === 'email' || langLow === 'mail') {
+            const propuesta = parsearPropuestaCorreo(b.texto);
+            if (propuesta) {
+              const codProp = String(propuesta.contrato_codigo ?? '').trim().toUpperCase();
+              const asuProp = String(propuesta.asunto ?? '').trim().toLowerCase();
+              const envioPrevio = correosEnviados.find((c) => {
+                if (c.mensaje_id && mensajeId && c.mensaje_id !== mensajeId) return false;
+                if (codProp && c.contrato_codigo && String(c.contrato_codigo).trim().toUpperCase() === codProp) return true;
+                if (asuProp && c.asunto && String(c.asunto).trim().toLowerCase() === asuProp) return true;
+                return false;
+              }) || null;
+              return (
+                <TarjetaPropuestaCorreo
+                  key={`${mensajeId || 'm'}-mail-${idx}`}
+                  propuesta={propuesta}
+                  mensajeId={mensajeId}
+                  conversacionId={conversacionId}
+                  envioPrevio={envioPrevio}
+                  onEnviado={onCorreoEnviado}
+                />
+              );
+            }
+          }
+          return <BloqueCopiable key={idx} contenido={b.texto} lenguaje={b.lang} />;
+        }
         if (b.tipo === 'h') {
           const Tag = b.nivel <= 2 ? 'h3' : 'h4';
           return <Tag key={idx} className={`ag-h ag-h--${b.nivel}`}>{inlineMd(b.texto)}</Tag>;
@@ -292,6 +602,7 @@ export default function AgenteIA({ seccionActual = 'inicio', acceso, modo, setMo
 
   const [convActiva, setConvActiva] = useState(null);
   const [mensajes, setMensajes] = useState([]);
+  const [correosEnviados, setCorreosEnviados] = useState([]);
   const [cargandoConv, setCargandoConv] = useState(false);
 
   const [entrada, setEntrada] = useState('');
@@ -371,6 +682,7 @@ export default function AgenteIA({ seccionActual = 'inicio', acceso, modo, setMo
       const r = await obtenerConversacionAgente(id);
       setConvActiva(r.conversacion);
       setMensajes(r.mensajes ?? []);
+      setCorreosEnviados(r.correos_enviados ?? []);
     } catch (e) {
       setError(e.message || 'No se pudo cargar esa conversación.');
     } finally {
@@ -381,10 +693,16 @@ export default function AgenteIA({ seccionActual = 'inicio', acceso, modo, setMo
   const nuevaConversacion = () => {
     setConvActiva(null);
     setMensajes([]);
+    setCorreosEnviados([]);
     setError('');
     setHistorialMini(false);
     setTimeout(() => textareaRef.current?.focus(), 40);
   };
+
+  const registrarCorreoEnviado = useCallback((correo) => {
+    if (!correo) return;
+    setCorreosEnviados((prev) => [...prev, correo]);
+  }, []);
 
   const eliminarConversacion = async (e, id) => {
     e.stopPropagation();
@@ -495,7 +813,7 @@ export default function AgenteIA({ seccionActual = 'inicio', acceso, modo, setMo
   }, [seccionActual]);
 
   const alcanceTexto = acceso?.rol === 'admin'
-    ? 'Acceso total: contratos PDF · finanzas · fiscal SENIAT · tareas · notas · pagos · leads'
+    ? 'Acceso total: contratos PDF · finanzas · fiscal SENIAT · tareas · notas · correos Resend'
     : `Acceso según tu rol (${acceso?.rol_nombre ?? 'Equipo'})`;
 
   return (
@@ -645,7 +963,8 @@ export default function AgenteIA({ seccionActual = 'inicio', acceso, modo, setMo
                     <h3>Pregúntame cualquier cosa de Web Bonding</h3>
                     <p>
                       Leo en vivo tus <b>contratos firmados (cláusulas PDF incluidas)</b>, <b>finanzas en USDT y BCV</b>,
-                      <b> impuestos SENIAT/SEMAT</b>, <b>facturas</b>, <b>compras</b>, <b>tareas</b> y <b>notas pendientes</b>.
+                      <b> impuestos SENIAT/SEMAT</b>, <b>facturas</b>, <b>compras</b>, <b>tareas</b> y <b>notas pendientes</b>
+                      {' '}— y preparo <b>correos listos para enviar con Resend</b> cuando tú los confirmes.
                     </p>
                     <div className="ag-sugs">
                       {sugerencias.map((s) => (
@@ -683,7 +1002,17 @@ export default function AgenteIA({ seccionActual = 'inicio', acceso, modo, setMo
                             </div>
                           )}
 
-                          {esYo ? <p className="ag-msg__yo-txt">{m.contenido}</p> : <MarkdownMensaje texto={m.contenido} />}
+                          {esYo ? (
+                            <p className="ag-msg__yo-txt">{m.contenido}</p>
+                          ) : (
+                            <MarkdownMensaje
+                              texto={m.contenido}
+                              mensajeId={m.id}
+                              conversacionId={convActiva?.id ?? null}
+                              correosEnviados={correosEnviados}
+                              onCorreoEnviado={registrarCorreoEnviado}
+                            />
+                          )}
 
                           {!esYo && fuentes.length > 0 && (
                             <div className="ag-fuentes" aria-label="Fuentes consultadas">
@@ -768,7 +1097,7 @@ export default function AgenteIA({ seccionActual = 'inicio', acceso, modo, setMo
                   </button>
                 </div>
                 <p className="ag-nota-pie">
-                  Solo lectura sobre tus datos · Groq 120B · Enter envía, Shift+Enter salta línea
+                  Los correos solo se envían si tú confirmas · Resend + Groq 120B · Enter envía, Shift+Enter salta línea
                 </p>
               </div>
             </footer>

@@ -149,6 +149,209 @@ function normalizarTxt(s: string): string {
     .replace(/[\u0300-\u036f]/g, '');
 }
 
+// ── Envío de correo corporativo vía Resend (solo cuando el usuario aprueba una propuesta en el chat) ────────
+
+const escHtml = (s: unknown) =>
+  String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
+
+function construirHtmlCorreoCorporativo(asunto: string, cuerpo: string, contratoCodigo?: string): string {
+  const parrafos = cuerpo
+    .replace(/\r\n/g, '\n')
+    .split(/\n{2,}/)
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .map((p) => `<p style="margin:0 0 14px;font-size:15px;line-height:1.62;color:#1F2026">${escHtml(p).replace(/\n/g, '<br>')}</p>`)
+    .join('');
+
+  return `<!doctype html><html lang="es"><body style="margin:0;background:#F3EFE6;font-family:Arial,Helvetica,sans-serif;color:#0E0E11">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F3EFE6;padding:26px 12px"><tr><td align="center">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#ffffff;border-radius:14px;overflow:hidden;border:1px solid #E4E1D8">
+<tr><td style="background:#0E0E11;padding:18px 24px;color:#F3EFE6;font-size:15px;font-weight:bold;letter-spacing:.02em">
+  Web Bonding, C.A.${contratoCodigo ? ` <span style="color:#C8F23A;font-weight:normal">· ${escHtml(contratoCodigo)}</span>` : ''}
+</td></tr>
+<tr><td style="padding:26px 24px 12px">
+  <h1 style="margin:0 0 18px;font-size:19px;line-height:1.35;color:#0E0E11">${escHtml(asunto)}</h1>
+  ${parrafos}
+</td></tr>
+<tr><td style="padding:16px 24px 22px;font-size:12px;line-height:1.55;color:#6B6B73;border-top:1px solid #EEECE6">
+  <b>Web Bonding, C.A.</b> · RIF J-50804362-6 · WhatsApp 0422-057-9731 · webbonding21@gmail.com<br>
+  Comunicación formal emitida desde el panel administrativo de Web Bonding. Puedes responder directamente a este correo.
+</td></tr>
+</table></td></tr></table></body></html>`;
+}
+
+async function enviarCorreoResend(params: {
+  para: string;
+  cc?: string;
+  asunto: string;
+  cuerpo: string;
+  contratoCodigo?: string;
+}): Promise<{ id: string; remitente: string }> {
+  const resendKey = Deno.env.get('RESEND_API_KEY') ?? '';
+  if (!resendKey) throw { estado: 500, mensaje: 'RESEND_API_KEY no está configurada en Supabase.' };
+
+  const remitente = Deno.env.get('FIRMAS_REMITENTE') || 'Web Bonding, C.A. <firmas@webbonding.net>';
+  const responderA = Deno.env.get('FIRMAS_RESPONDER_A') || 'webbonding21@gmail.com';
+  const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+  const listaPara = params.para.split(/[,;]/).map((x) => x.trim()).filter(Boolean);
+  if (!listaPara.length || !listaPara.every((e) => emailRe.test(e))) {
+    throw { estado: 400, mensaje: 'Ingresa un correo electrónico de destino válido.' };
+  }
+  const listaCc = (params.cc ?? '').split(/[,;]/).map((x) => x.trim()).filter((e) => e && !listaPara.includes(e));
+  if (listaCc.some((e) => !emailRe.test(e))) {
+    throw { estado: 400, mensaje: 'El correo en copia (CC) no tiene un formato válido.' };
+  }
+
+  const asunto = params.asunto.trim().slice(0, 240);
+  const cuerpo = params.cuerpo.trim().slice(0, 12_000);
+  if (asunto.length < 3) throw { estado: 400, mensaje: 'Escribe un asunto para el correo.' };
+  if (cuerpo.length < 10) throw { estado: 400, mensaje: 'El contenido del correo está demasiado corto.' };
+
+  const payload: Record<string, unknown> = {
+    from: remitente,
+    to: listaPara,
+    reply_to: responderA,
+    subject: asunto,
+    html: construirHtmlCorreoCorporativo(asunto, cuerpo, params.contratoCodigo),
+    text: `${cuerpo}\n\n--\nWeb Bonding, C.A. · RIF J-50804362-6 · WhatsApp 0422-057-9731 · webbonding21@gmail.com`,
+  };
+  if (listaCc.length) payload.cc = listaCc;
+
+  const r = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${resendKey}`, 'content-type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    throw { estado: 502, mensaje: `Resend rechazó el envío (HTTP ${r.status}): ${j?.message || 'revisa el dominio o destinatario'}` };
+  }
+  return { id: String(j?.id ?? ''), remitente };
+}
+
+function limpiarTextoCorreoPlano(s: string): string {
+  return s
+    .replace(/\u2011/g, '-')
+    .replace(/[\u00a0\u202f]/g, ' ')
+    .replace(/\*\*([^*\n]+)\*\*/g, '$1')
+    .replace(/__([^_\n]+)__/g, '$1')
+    .replace(/`([^`\n]+)`/g, '$1')
+    .trim();
+}
+
+async function sanearPropuestasCorreo(
+  texto: string,
+  p: Permisos,
+  textoUsuario: string,
+): Promise<string> {
+  const reBloque = /```(?:correo|email|mail)\s*\n([\s\S]*?)```/gi;
+  if (!reBloque.test(texto)) return texto;
+  reBloque.lastIndex = 0;
+
+  const sql = db();
+  const porCodigo = new Map<string, string[]>();
+  const porNombre: Array<{ nombreNorm: string; correo: string }> = [];
+  const correosConocidos = new Set<string>();
+
+  // Confiar también en correos que el propio usuario haya escrito explícitamente en el hilo
+  for (const em of textoUsuario.match(/[^\s@,;<>()]+@[^\s@,;<>()]+\.[^\s@,;<>()]+/g) ?? []) {
+    correosConocidos.add(em.toLowerCase().trim());
+  }
+
+  if (p.contratos) {
+    const firmantes = await sql`
+      select s.codigo, f.nombre, lower(trim(f.correo)) as correo
+        from web_bonding.firma_firmantes f
+        join web_bonding.firma_sobres s on s.id = f.sobre_id
+       where coalesce(trim(f.correo), '') <> ''
+         and lower(trim(f.correo)) not in ('webbonding21@gmail.com', 'williamscesar21@gmail.com')
+         and lower(trim(f.correo)) not like '%@actualizar.com'
+       order by s.creado_en desc, f.orden asc`;
+    for (const r of firmantes) {
+      const cod = String(r.codigo ?? '').trim().toUpperCase();
+      const mail = String(r.correo ?? '').trim().toLowerCase();
+      if (!mail) continue;
+      correosConocidos.add(mail);
+      if (cod) {
+        const arr = porCodigo.get(cod) ?? [];
+        if (!arr.includes(mail)) arr.push(mail);
+        porCodigo.set(cod, arr);
+      }
+      if (r.nombre) porNombre.push({ nombreNorm: normalizarTxt(String(r.nombre)), correo: mail });
+    }
+  }
+
+  if (p.leads) {
+    const leads = await sql`
+      select nombre, lower(trim(correo)) as correo
+        from web_bonding.leads
+       where coalesce(trim(correo), '') <> ''
+       order by created_at desc
+       limit 100`;
+    for (const l of leads) {
+      const mail = String(l.correo ?? '').trim().toLowerCase();
+      if (!mail) continue;
+      correosConocidos.add(mail);
+      if (l.nombre) porNombre.push({ nombreNorm: normalizarTxt(String(l.nombre)), correo: mail });
+    }
+  }
+
+  const buscarPorNombre = (hint: string): string | null => {
+    const norm = normalizarTxt(hint);
+    const toks = norm.split(/\s+/).filter((t) => t.length >= 4);
+    if (!toks.length) return null;
+    for (const item of porNombre) {
+      const itToks = item.nombreNorm.split(/\s+/).filter((t) => t.length >= 4);
+      const coincidencias = toks.filter((tk) =>
+        itToks.some((it) => it === tk || it.slice(0, 5) === tk.slice(0, 5))
+      );
+      if (coincidencias.length >= 2 || (toks.length === 1 && coincidencias.length === 1)) {
+        return item.correo;
+      }
+    }
+    return null;
+  };
+
+  return texto.replace(reBloque, (matchCompleto, contenido: string) => {
+    const raw = String(contenido ?? '').trim();
+    const ini = raw.indexOf('{');
+    const fin = raw.lastIndexOf('}');
+    const candidato = ini !== -1 && fin > ini ? raw.slice(ini, fin + 1) : raw;
+    let obj: Record<string, unknown>;
+    try {
+      const parsed = JSON.parse(candidato);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return matchCompleto;
+      obj = parsed as Record<string, unknown>;
+    } catch {
+      return matchCompleto;
+    }
+
+    const cod = String(obj.contrato_codigo ?? '').trim().toUpperCase().replace(/\u2011/g, '-');
+    if (cod) obj.contrato_codigo = cod;
+
+    const paraAct = String(obj.para ?? '').trim().toLowerCase();
+    const esConocido = paraAct.length > 0 && paraAct.split(/[,;]/).map((x) => x.trim()).filter(Boolean).every((e) => correosConocidos.has(e));
+
+    if (!esConocido) {
+      const delContrato = cod ? porCodigo.get(cod) : undefined;
+      if (delContrato && delContrato.length > 0) {
+        obj.para = delContrato[0];
+      } else {
+        const porNom = buscarPorNombre(`${obj.nombre_destinatario ?? ''} ${obj.etiqueta ?? ''}`);
+        obj.para = porNom ?? '';
+      }
+    }
+
+    if (obj.cc === undefined || obj.cc === null) obj.cc = 'webbonding21@gmail.com';
+    if (typeof obj.asunto === 'string') obj.asunto = limpiarTextoCorreoPlano(obj.asunto);
+    if (typeof obj.etiqueta === 'string') obj.etiqueta = limpiarTextoCorreoPlano(obj.etiqueta);
+    if (typeof obj.cuerpo === 'string') obj.cuerpo = limpiarTextoCorreoPlano(obj.cuerpo);
+
+    return `\`\`\`correo\n${JSON.stringify(obj, null, 2)}\n\`\`\``;
+  });
+}
+
 // ── Autodescubrimiento de modelos Groq con caché ────────────────────────────────────────────────────────────
 
 let _cacheModelos: { hasta: number; lista: string[] } | null = null;
@@ -552,16 +755,34 @@ async function construirSnapshotEjecutivo(u: UsuarioCtx, seccionActual: string):
 
   if (p.contratos) {
     promesas.push((async () => {
-      const sobres = await sql`
-        select s.codigo, s.titulo, s.estado, s.completado_en,
-               (select count(*)::int from web_bonding.firma_pagos pg where pg.sobre_id = s.id and pg.estado = 'pendiente') as pagos_pend
-          from web_bonding.firma_sobres s
-         order by s.creado_en desc
-         limit 25`;
+      const [sobres, correosClientes] = await Promise.all([
+        sql`
+          select s.codigo, s.titulo, s.estado, s.completado_en,
+                 (select count(*)::int from web_bonding.firma_pagos pg where pg.sobre_id = s.id and pg.estado = 'pendiente') as pagos_pend
+            from web_bonding.firma_sobres s
+           order by s.creado_en desc
+           limit 25`,
+        sql`
+          select min(f.nombre) as nombre,
+                 lower(f.correo) as correo,
+                 string_agg(distinct s.codigo, ', ' order by s.codigo) as codigos
+            from web_bonding.firma_firmantes f
+            join web_bonding.firma_sobres s on s.id = f.sobre_id
+           where coalesce(trim(f.correo), '') <> ''
+             and lower(trim(f.correo)) not in ('webbonding21@gmail.com', 'williamscesar21@gmail.com')
+             and lower(trim(f.correo)) not like '%@actualizar.com'
+           group by lower(f.correo)
+           order by max(s.creado_en) desc
+           limit 50`,
+      ]);
       const lSobres = sobres.map((s) =>
         `  · ${s.codigo} | ${s.titulo} | ${s.estado}${s.completado_en ? ` (${fmtYmd(s.completado_en)})` : ''}${s.pagos_pend ? ` · ${s.pagos_pend} pagos pend.` : ''}`
       ).join('\n');
-      partes.push(`CONTRATOS (${sobres.length}):\n${lSobres}`);
+      const lCorreos = correosClientes.map((c) => `${c.nombre}: ${c.correo} (${c.codigos})`).join(' | ');
+      partes.push(
+        `CONTRATOS (${sobres.length}):\n${lSobres}` +
+        (lCorreos ? `\nDIRECTORIO DE CORREOS DE CLIENTES (para propuestas de correo Resend): ${lCorreos}` : '')
+      );
     })());
   }
 
@@ -1078,15 +1299,31 @@ ${regla1}
    - En temas fiscales: recuerda que Web Bonding, C.A. es **Contribuyente Ordinario** del SENIAT (IVA 16%, Forma 30 hasta el 15 del mes siguiente), Municipio Iribarren **SEMAT** (1,50% sobre ingresos brutos, hasta el 15 del mes siguiente), reserva ISLR 15% (Definitiva del 01/01 al 31/03), retenciones de ISLR a terceros (enterar primeros 10 días del mes siguiente).
    - Regla comercial de Web Bonding: si un cliente deja de pagar mensualidad, el protocolo técnico/contractual depende de si el código es propiedad del cliente (entregar repo + respaldo BD al migrar a su propia cuenta, sin regalar infraestructura ni retener abusivamente lo ya pagado, cumpliendo el preaviso y plazos del contrato) o si sigue pendiente pago del desarrollo. **Verifica siempre qué dice EL CONTRATO ESPECÍFICO de ese cliente antes de aconsejar.**
 
-3. **FORMATO DE RESPUESTA (DIRECTO, EJECUTIVO, EN ESPAÑOL):**
+3. **FORMATO DE RESPUESTA Y PROPUESTAS DE CORREO ENVIABLES (RESEND INTEGRADO):**
    - Sé claro, estructurado y accionable:
      * **Resumen / Diagnóstico real** (hechos exactos con códigos, fechas y cifras — distinguiendo cada caso cuando hay varios frentes, ej. un proyecto en mora vs. otro que decide no renovar/desconectarse).
      * **Qué hacer paso a paso** (acciones concretas separadas por frente: contractual, técnico, financiero).
-     * **Mensaje listo para enviar** (cuando el caso implique escribirle al cliente, incluye un borrador breve, firme, profesional y humano dentro de un bloque \`\`\`texto ... \`\`\` para copiar en 1 clic, firmado con los datos reales de Web Bonding, C.A.: \`webbonding21@gmail.com\` · WhatsApp \`0422-057-9731\`, nunca con placeholders \`xxx\`).
+     * **PROPUESTA DE CORREO LISTO PARA ENVIAR CON RESEND (¡MUY IMPORTANTE!):**
+       - El panel de Web Bonding TIENE integración directa con **Resend** para enviar correos formales desde \`firmas@webbonding.net\` con respuesta a \`webbonding21@gmail.com\`.
+       - **SIEMPRE** que tu recomendación incluya enviar un correo a un cliente (o cuando el usuario pida redactar/enviar un correo), **DEBE ir en un bloque especial \`\`\`correo ... \`\`\` con JSON válido** (puedes incluir varios bloques \`\`\`correo\`\`\` si corresponden correos separados por proyecto, ej. uno para Farmacia Libertad y otro para NobuFit). La interfaz lo convertirá automáticamente en una **tarjeta interactiva editable con botón «Enviar correo»** para que Williams revise y confirme el envío en 1 clic:
+\`\`\`correo
+{
+  "para": "correo_real_del_cliente_tomado_del_contrato@ejemplo.com",
+  "nombre_destinatario": "Nombre del cliente",
+  "cc": "webbonding21@gmail.com",
+  "etiqueta": "Proyecto · Tipo de aviso (ej. Farmacia Libertad · Aviso de mora)",
+  "contrato_codigo": "WB-FAR-2026-001",
+  "asunto": "Asunto formal claro",
+  "cuerpo": "Cuerpo completo del correo en texto plano con saltos de línea \\n\\n, firmado por Williams Jesús Briceño César, Director — Web Bonding, C.A., webbonding21@gmail.com · WhatsApp 0422-057-9731"
+}
+\`\`\`
+       - Usa SIEMPRE el correo real que aparece en el contrato / sección \`DIRECTORIO DE CORREOS DE CLIENTES\`. Jamás inventes una dirección ni dominios como \`@empresa.com\`. Si realmente no existe ningún correo registrado para ese contacto, deja \`"para": ""\` y avísale a Williams que lo complete en la tarjeta antes de enviar.
+       - El campo \`cuerpo\` debe ir en **texto plano limpio** (SIN asteriscos \`**negritas**\`, SIN backticks ni sintaxis Markdown) porque se envía tal cual como correo formal.
+       - Si el usuario además quiere un mensaje corto para WhatsApp, puedes ponerlo aparte en un bloque \`\`\`whatsapp ... \`\`\`.
    - **CERO ALUCINACIONES Y CERO JERGA INTERNA:**
      * Cita **ÚNICAMENTE** números de cláusulas, plazos (días continuos / días hábiles) y montos que aparezcan literalmente en los datos y extractos de los PDFs entregados. Jamás inventes plazos ni cláusulas que no estén en el texto.
      * **JAMÁS** menciones al usuario nombres de funciones internas del sistema (como \`leer_contrato_completo\`, \`consultar_pagos_y_leads\` o \`consultar_tareas_y_notas\`).
-     * Eres estrictamente de solo lectura sobre la base del negocio: nunca afirmes que ya enviaste correos, suspendiste servidores o modificaste registros.`;
+     * Nunca afirmes que un correo ya fue enviado: presenta la propuesta \`\`\`correo\`\`\` para que Williams la apruebe y la envíe con el botón.`;
 }
 
 // ── Bucle Groq con Function Calling multi-paso y respaldo automático ────────────────────────────────────────
@@ -1423,7 +1660,49 @@ Deno.serve(async (req) => {
           from web_bonding.agente_mensajes
          where conversacion_id = ${convId}
          order by creado_en asc`;
-      return json({ ok: true, conversacion: conv, mensajes });
+      const correosEnviados = await sql`
+        select id, mensaje_id, para, cc, asunto, contrato_codigo, resend_id, enviado_en
+          from web_bonding.agente_correos_enviados
+         where conversacion_id = ${convId}
+         order by enviado_en asc`;
+      return json({ ok: true, conversacion: conv, mensajes, correos_enviados: correosEnviados });
+    }
+
+    if (accion === 'enviar_correo') {
+      if (!(u.permisos.esAdmin || u.permisos.contratos || u.permisos.leads)) {
+        return json({ error: 'Tu rol no tiene permiso para enviar correos corporativos.' }, 403);
+      }
+      const para = String(p.para ?? '').trim();
+      const cc = String(p.cc ?? '').trim();
+      const asunto = String(p.asunto ?? '').trim();
+      const cuerpo = String(p.cuerpo ?? '').trim();
+      const contratoCodigo = String(p.contrato_codigo ?? '').trim().slice(0, 40) || undefined;
+      const convIdRaw = typeof p.conversacion_id === 'string' && /^[0-9a-f-]{36}$/i.test(p.conversacion_id) ? p.conversacion_id : null;
+      const msgIdRaw = typeof p.mensaje_id === 'string' && /^[0-9a-f-]{36}$/i.test(p.mensaje_id) ? p.mensaje_id : null;
+
+      let convId: string | null = null;
+      let msgId: string | null = null;
+      if (convIdRaw) {
+        const [okConv] = await sql`select id from web_bonding.agente_conversaciones where id = ${convIdRaw} and usuario_id = ${u.id}`;
+        if (okConv) convId = okConv.id;
+      }
+      if (msgIdRaw && convId) {
+        const [okMsg] = await sql`select id from web_bonding.agente_mensajes where id = ${msgIdRaw} and conversacion_id = ${convId}`;
+        if (okMsg) msgId = okMsg.id;
+      }
+
+      const enviado = await enviarCorreoResend({ para, cc, asunto, cuerpo, contratoCodigo });
+
+      const [reg] = await sql`
+        insert into web_bonding.agente_correos_enviados (
+          conversacion_id, mensaje_id, usuario_id, para, cc, asunto, cuerpo, contrato_codigo, resend_id
+        )
+        values (
+          ${convId}, ${msgId}, ${u.id}, ${para}, ${cc || null}, ${asunto}, ${cuerpo}, ${contratoCodigo || null}, ${enviado.id || null}
+        )
+        returning id, mensaje_id, para, cc, asunto, contrato_codigo, resend_id, enviado_en`;
+
+      return json({ ok: true, correo: reg, remitente: enviado.remitente });
     }
 
     if (accion === 'borrar_conversacion') {
@@ -1510,6 +1789,8 @@ Deno.serve(async (req) => {
         precarga.herramientas,
       );
 
+      const textoFinal = await sanearPropuestasCorreo(res.texto, u.permisos, `${pregunta} ${contextoPrevio}`);
+
       // Guardar ambos mensajes únicamente cuando Groq respondió con éxito (sin dejar burbujas huérfanas si falla)
       await sql`
         insert into web_bonding.agente_mensajes (conversacion_id, rol, contenido)
@@ -1518,7 +1799,7 @@ Deno.serve(async (req) => {
       const [msgGuardado] = await sql`
         insert into web_bonding.agente_mensajes (conversacion_id, rol, contenido, fuentes, herramientas, modelo)
         values (
-          ${convId}, 'asistente', ${res.texto},
+          ${convId}, 'asistente', ${textoFinal},
           ${JSON.stringify(res.fuentes)}::jsonb,
           ${JSON.stringify(res.herramientasUsadas)}::jsonb,
           ${res.modelo}

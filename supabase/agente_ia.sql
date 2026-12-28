@@ -55,19 +55,41 @@ create table if not exists web_bonding.agente_mensajes (
 create index if not exists agente_msg_conv_idx
   on web_bonding.agente_mensajes (conversacion_id, creado_en asc);
 
+-- ── 3. Auditoría de correos corporativos enviados con aprobación desde el Agente IA (vía Resend) ────────────
+
+create table if not exists web_bonding.agente_correos_enviados (
+  id              uuid primary key default gen_random_uuid(),
+  conversacion_id uuid         references web_bonding.agente_conversaciones (id) on delete set null,
+  mensaje_id      uuid         references web_bonding.agente_mensajes (id) on delete set null,
+  usuario_id      uuid         not null references auth.users (id) on delete restrict,
+  para            varchar(200) not null,
+  cc              varchar(200),
+  asunto          varchar(240) not null,
+  cuerpo          text         not null,
+  contrato_codigo varchar(40),
+  resend_id       varchar(120),
+  enviado_en      timestamptz  not null default now()
+);
+
+create index if not exists agente_correos_conv_idx
+  on web_bonding.agente_correos_enviados (conversacion_id, enviado_en desc);
+
 -- RLS estricto: nada directo desde el navegador, todo pasa por la Edge Function `agente-ia` (service_role)
-alter table web_bonding.firma_documentos_texto enable row level security;
-alter table web_bonding.agente_conversaciones  enable row level security;
-alter table web_bonding.agente_mensajes        enable row level security;
+alter table web_bonding.firma_documentos_texto  enable row level security;
+alter table web_bonding.agente_conversaciones   enable row level security;
+alter table web_bonding.agente_mensajes         enable row level security;
+alter table web_bonding.agente_correos_enviados enable row level security;
 
 revoke all on
   web_bonding.firma_documentos_texto,
   web_bonding.agente_conversaciones,
-  web_bonding.agente_mensajes
+  web_bonding.agente_mensajes,
+  web_bonding.agente_correos_enviados
 from public, anon, authenticated;
 
 grant all on
   web_bonding.firma_documentos_texto,
   web_bonding.agente_conversaciones,
-  web_bonding.agente_mensajes
+  web_bonding.agente_mensajes,
+  web_bonding.agente_correos_enviados
 to service_role;
