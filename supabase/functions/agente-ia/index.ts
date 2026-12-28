@@ -441,18 +441,23 @@ function seleccionarClausulasRelevantes(textoCrudo: string, temas: string[], max
   if (bloques.length <= 1) return texto.slice(0, maxChars);
 
   const kwDefault = ['mensual', 'mora', 'pago', 'suspens', 'desconex', 'transicion', 'preaviso', 'termina', 'incumpl', 'codigo', 'propiedad', 'base de datos', 'migra', 'notificac', 'correo', 'dias habiles'];
-  const kws = [...new Set([...(temas.length ? temas : []), ...kwDefault])].map((t) => normalizarTxt(t)).filter((t) => t.length >= 3);
+  const kwsPrimarias = (temas.length ? temas : kwDefault).map((t) => normalizarTxt(t)).filter((t) => t.length >= 3);
+  const kwsSecundarias = temas.length ? kwDefault.map((t) => normalizarTxt(t)).filter((t) => !kwsPrimarias.includes(t)) : [];
 
   const puntuados = bloques.map((b, idx) => {
     const primeraLinea = normalizarTxt(b.split('\n')[0] ?? '');
     const norm = normalizarTxt(b);
-    let score = idx === 0 ? 1 : 0;
-    for (const k of kws) {
-      if (primeraLinea.includes(k)) score += 14; // gran bono si el TÍTULO de la cláusula coincide
+    let score = 0;
+    for (const k of kwsPrimarias) {
+      if (primeraLinea.includes(k)) score += 26;
       if (norm.includes(k)) {
         const hits = norm.split(k).length - 1;
-        score += 3 + Math.min(hits, 4);
+        score += 6 + Math.min(hits * 2, 10);
       }
+    }
+    for (const k of kwsSecundarias) {
+      if (primeraLinea.includes(k)) score += 6;
+      if (norm.includes(k)) score += 1;
     }
     return { idx, b, score };
   });
