@@ -159,23 +159,60 @@ async function obtenerModelosGroq(groqKey: string): Promise<string[]> {
   const pref = [
     'openai/gpt-oss-120b',
     'qwen/qwen3.8-27b',
+    'qwen/qwen3.6-27b',
+    'qwen/qwen3-32b',
     'llama-3.3-70b-versatile',
-    'meta-llama/llama-4-scout-17b-16e-instruct',
+    'moonshotai/kimi-k2-instruct-0905',
     'moonshotai/kimi-k2-instruct',
+    'meta-llama/llama-4-maverick-17b-128e-instruct',
+    'meta-llama/llama-4-scout-17b-16e-instruct',
+    'openai/gpt-oss-20b',
+    'llama-3.1-8b-instant',
   ];
   try {
     const r = await fetch('https://api.groq.com/openai/v1/models', {
       headers: { authorization: `Bearer ${groqKey}` },
     });
-    if (!r.ok) return pref.slice(0, 4);
+    if (!r.ok) return pref.slice(0, 5);
     const j = await r.json();
-    const ids = new Set<string>((j?.data ?? []).map((m: { id?: string }) => String(m.id ?? '')).filter(Boolean));
+    const todos = (j?.data ?? []).map((m: { id?: string }) => String(m.id ?? '')).filter(Boolean);
+    const ids = new Set<string>(todos);
     const lista = pref.filter((m) => ids.has(m));
-    _cacheModelos = { lista: lista.length ? lista : pref.slice(0, 3), hasta: ahora + 10 * 60_000 };
+    // Agregar cualquier otro modelo de texto activo que no sea whisper/guard/tts/orpheus/compound
+    for (const id of todos) {
+      if (lista.includes(id)) continue;
+      if (/whisper|guard|safeguard|tts|orpheus|playai|distil|compound|embed|rerank|vision-preview/i.test(id)) continue;
+      lista.push(id);
+    }
+    _cacheModelos = { lista: lista.length ? lista : pref.slice(0, 4), hasta: ahora + 10 * 60_000 };
     return _cacheModelos.lista;
   } catch {
-    return pref.slice(0, 3);
+    return pref.slice(0, 4);
   }
+}
+
+function extraerEsperaSeg(r: Response, body: string): number {
+  const h = Number(r.headers.get('retry-after') ?? '');
+  if (Number.isFinite(h) && h > 0) return Math.ceil(h);
+  const m = body.match(/try again in\s+(\d+(?:\.\d+)?)\s*(ms|s)/i);
+  if (m) {
+    const v = Number(m[1]);
+    return Math.max(1, Math.ceil(m[2].toLowerCase() === 'ms' ? v / 1000 : v));
+  }
+  return 0;
+}
+
+function compactarMensajesParaModelo(mensajes: ChatMsg[], maxSystemChars: number): ChatMsg[] {
+  return mensajes.map((m, idx) => {
+    const c = String(m.content ?? '');
+    if (idx === 0 && m.role === 'system' && c.length > maxSystemChars) {
+      return { ...m, content: `${c.slice(0, maxSystemChars)}\n\n[Contexto compacto por límite de tokens]` };
+    }
+    if (m.role === 'assistant' && c.length > 900) {
+      return { ...m, content: `${c.slice(0, 900)}…` };
+    }
+    return m;
+  });
 }
 
 // ── Transcripción de voz con Groq Whisper Large v3 ──────────────────────────────────────────────────────────
@@ -1060,104 +1097,143 @@ async function llamarGroqConHerramientas(
   const fuentes: Fuente[] = [...fuentesIniciales];
   const herramientasUsadas: string[] = [...herramientasIniciales];
   const errores: string[] = [];
+  let menorEspera429 = 999;
+  let hubo429 = false;
 
-  for (const model of modelos) {
-    const esGptOss = /^openai\/gpt-oss/i.test(model);
-    const esQwen = /^qwen\/qwen/i.test(model);
-    const historial: ChatMsg[] = [...mensajesIniciales];
-    let falloModelo = false;
+  const ejecutarConLista = async (listaModelos: string[], compactarMas = false) => {
+    for (const model of listaModelos) {
+      const esGptOss = /^openai\/gpt-oss/i.test(model);
+      const esQwen = /^qwen\/qwen/i.test(model);
+      // Modelos con TPM ajustado (ej. qwen 27b) arrancan con prompt más compacto para evitar 413
+      const limiteSys = compactarMas ? 6200 : esQwen ? 7600 : 11_500;
+      const historial: ChatMsg[] = compactarMensajesParaModelo(mensajesIniciales, limiteSys);
+      let falloModelo = false;
+      let reintentado413 = false;
 
-    for (let ronda = 0; ronda < 3; ronda++) {
-      const usarTools = tools.length > 0 && ronda < 2;
-      const payload: Record<string, unknown> = {
-        model,
-        temperature: 0.15,
-        max_completion_tokens: 2400,
-        messages: historial,
-        ...(usarTools ? { tools, tool_choice: 'auto' } : {}),
-        ...(esGptOss ? { reasoning_effort: 'low' } : {}),
-        ...(esQwen ? { reasoning_effort: 'none' } : {}),
-      };
-
-      const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST',
-        headers: { authorization: `Bearer ${groqKey}`, 'content-type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      const rawTxt = await r.text().catch(() => '');
-
-      if (!r.ok) {
-        errores.push(`${model} HTTP ${r.status}: ${rawTxt.slice(0, 140)}`);
-        falloModelo = true;
-        break;
-      }
-
-      let j: Record<string, unknown>;
-      try {
-        j = JSON.parse(rawTxt);
-      } catch {
-        errores.push(`${model}: JSON inválido`);
-        falloModelo = true;
-        break;
-      }
-
-      const choice = (j.choices as Array<{ message?: ChatMsg }>)?.[0]?.message;
-      if (!choice) {
-        errores.push(`${model}: sin choice`);
-        falloModelo = true;
-        break;
-      }
-
-      const toolCalls = Array.isArray(choice.tool_calls) ? (choice.tool_calls as Array<{ id: string; function?: { name?: string; arguments?: string } }>) : [];
-      if (toolCalls.length > 0 && usarTools) {
-        historial.push({
-          role: 'assistant',
-          content: choice.content ?? null,
-          tool_calls: toolCalls,
-        });
-
-        for (const tc of toolCalls) {
-          const fnName = String(tc.function?.name ?? '');
-          let fnArgs: Record<string, unknown> = {};
-          try { fnArgs = JSON.parse(String(tc.function?.arguments ?? '{}')); } catch { fnArgs = {}; }
-          herramientasUsadas.push(fnName);
-          const resultado = await ejecutarHerramienta(fnName, fnArgs, permisos, fuentes);
-          const serializado = JSON.stringify(resultado);
-          historial.push({
-            role: 'tool',
-            tool_call_id: tc.id,
-            name: fnName,
-            content: serializado.length > 7_500 ? `${serializado.slice(0, 7_500)}… (resumido)` : serializado,
-          });
-        }
-        continue;
-      }
-
-      const contenido = String(choice.content ?? '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
-      if (contenido) {
-        const vistas = new Set<string>();
-        const fuentesLimpias = fuentes.filter((f) => {
-          const k = `${f.tipo}:${f.etiqueta}`;
-          if (vistas.has(k)) return false;
-          vistas.add(k);
-          return true;
-        });
-        return {
-          texto: contenido,
-          modelo: model,
-          fuentes: fuentesLimpias,
-          herramientasUsadas: [...new Set(herramientasUsadas)],
+      for (let ronda = 0; ronda < 3; ronda++) {
+        const usarTools = !compactarMas && tools.length > 0 && ronda < 2 && !reintentado413;
+        const payload: Record<string, unknown> = {
+          model,
+          temperature: 0.15,
+          max_completion_tokens: compactarMas ? 1600 : 2100,
+          messages: historial,
+          ...(usarTools ? { tools, tool_choice: 'auto' } : {}),
+          ...(esGptOss ? { reasoning_effort: 'low' } : {}),
+          ...(esQwen ? { reasoning_effort: 'none' } : {}),
         };
-      }
-      errores.push(`${model}: respuesta vacía`);
-      falloModelo = true;
-      break;
-    }
 
-    if (!falloModelo) break;
+        const r = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+          method: 'POST',
+          headers: { authorization: `Bearer ${groqKey}`, 'content-type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const rawTxt = await r.text().catch(() => '');
+
+        if (!r.ok) {
+          if (r.status === 413 && !reintentado413) {
+            // Reintentar una vez en este mismo modelo sin tools y con contexto ultra-compacto
+            reintentado413 = true;
+            const comp = compactarMensajesParaModelo(mensajesIniciales, 5400);
+            historial.splice(0, historial.length, ...comp);
+            ronda -= 1;
+            continue;
+          }
+          if (r.status === 429) {
+            hubo429 = true;
+            const esp = extraerEsperaSeg(r, rawTxt);
+            if (esp > 0 && esp < menorEspera429) menorEspera429 = esp;
+          }
+          errores.push(`${model} HTTP ${r.status}`);
+          falloModelo = true;
+          break;
+        }
+
+        let j: Record<string, unknown>;
+        try {
+          j = JSON.parse(rawTxt);
+        } catch {
+          errores.push(`${model}: JSON inválido`);
+          falloModelo = true;
+          break;
+        }
+
+        const choice = (j.choices as Array<{ message?: ChatMsg }>)?.[0]?.message;
+        if (!choice) {
+          errores.push(`${model}: sin choice`);
+          falloModelo = true;
+          break;
+        }
+
+        const toolCalls = Array.isArray(choice.tool_calls) ? (choice.tool_calls as Array<{ id: string; function?: { name?: string; arguments?: string } }>) : [];
+        if (toolCalls.length > 0 && usarTools) {
+          historial.push({
+            role: 'assistant',
+            content: choice.content ?? null,
+            tool_calls: toolCalls,
+          });
+
+          for (const tc of toolCalls) {
+            const fnName = String(tc.function?.name ?? '');
+            let fnArgs: Record<string, unknown> = {};
+            try { fnArgs = JSON.parse(String(tc.function?.arguments ?? '{}')); } catch { fnArgs = {}; }
+            herramientasUsadas.push(fnName);
+            const resultado = await ejecutarHerramienta(fnName, fnArgs, permisos, fuentes);
+            const serializado = JSON.stringify(resultado);
+            historial.push({
+              role: 'tool',
+              tool_call_id: tc.id,
+              name: fnName,
+              content: serializado.length > 5_200 ? `${serializado.slice(0, 5_200)}… (resumido)` : serializado,
+            });
+          }
+          continue;
+        }
+
+        const contenido = String(choice.content ?? '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+        if (contenido) {
+          const vistas = new Set<string>();
+          const fuentesLimpias = fuentes.filter((f) => {
+            const k = `${f.tipo}:${f.etiqueta}`;
+            if (vistas.has(k)) return false;
+            vistas.add(k);
+            return true;
+          });
+          return {
+            texto: contenido,
+            modelo: model,
+            fuentes: fuentesLimpias,
+            herramientasUsadas: [...new Set(herramientasUsadas)],
+          };
+        }
+        errores.push(`${model}: vacía`);
+        falloModelo = true;
+        break;
+      }
+
+      if (!falloModelo) break;
+    }
+    return null;
+  };
+
+  const primero = await ejecutarConLista(modelos, false);
+  if (primero) return primero;
+
+  // Si hubo 429 temporal con espera corta (<= 8 s), esperar y reintentar en modo compacto sobre el modelo principal
+  if (hubo429) {
+    const pausa = menorEspera429 <= 8 ? menorEspera429 : 5;
+    await new Promise((res) => setTimeout(res, pausa * 1000));
+    const segundo = await ejecutarConLista(modelos.slice(0, 3), true);
+    if (segundo) return segundo;
+    throw {
+      estado: 429,
+      mensaje: 'Groq alcanzó el límite de tokens por minuto por varias consultas seguidas. Espera unos 10 segundos y pulsa Reintentar.',
+    };
   }
 
-  throw { estado: 502, mensaje: errores.join(' | ') || 'No se obtuvo respuesta de Groq.' };
+  throw {
+    estado: 502,
+    mensaje: `No pude obtener respuesta del motor IA en este momento (${errores.slice(0, 3).join(', ')}). Intenta de nuevo en unos segundos.`,
+  };
 }
 
 // ── Pre-enrutador inteligente (precarga datos y cláusulas exactas en <60 ms ahorrando rondas y tokens) ─────
@@ -1165,14 +1241,17 @@ async function llamarGroqConHerramientas(
 async function precargarContextoPregunta(
   pregunta: string,
   p: Permisos,
+  contextoPrevio = '',
 ): Promise<{ bloqueExtra: string; fuentes: Fuente[]; herramientas: string[] }> {
-  const norm = normalizarTxt(pregunta);
+  const esSeguimiento = contextoPrevio.length > 0;
+  const norm = normalizarTxt(`${pregunta} ${contextoPrevio}`);
+  const normActual = normalizarTxt(pregunta);
   const fuentes: Fuente[] = [];
   const herramientas: string[] = [];
   const bloques: string[] = [];
   const sql = db();
 
-  // 1. Detectar contratos mencionados por código, cliente o proyecto
+  // 1. Detectar contratos mencionados en la pregunta actual O en el hilo reciente
   if (p.contratos) {
     const sobres = await sql`
       select s.id, s.codigo, s.titulo,
@@ -1200,7 +1279,6 @@ async function precargarContextoPregunta(
     const codigosMatch = norm.match(/wb-[a-z]{2,4}-\d{4}-\d{3}/gi) ?? [];
     terminosDetectados.push(...codigosMatch);
 
-    // Verificar si algún sobre coincide con los términos detectados
     const hayMatch = terminosDetectados.length > 0 && sobres.some((s) => {
       const b = normalizarTxt(`${s.codigo} ${s.titulo} ${s.firmantes ?? ''}`);
       return terminosDetectados.some((t) => b.includes(t));
@@ -1208,7 +1286,7 @@ async function precargarContextoPregunta(
 
     if (hayMatch) {
       const temas: string[] = [];
-      if (/mensual|mora|pag|deuda|cuota|atraso/.test(norm)) temas.push('mensualidad', 'mora', 'pago', 'incumplimiento');
+      if (/mensual|mora|pag|deuda|cuota|atraso|dias/.test(norm)) temas.push('mensualidad', 'mora', 'pago', 'incumplimiento');
       if (/suspens|desconex|cortar|apagar|cancel|no va a pagar|deja de pagar|termin/.test(norm)) temas.push('suspensión', 'desconexión', 'terminación', 'preaviso', 'días hábiles');
       if (/codigo|propiedad|servidor|supabase|base de datos|migra|entreg/.test(norm)) temas.push('código fuente', 'propiedad', 'base de datos', 'migración', 'cuenta');
       if (/confidenc|nda|secreto|robar/.test(norm)) temas.push('confidencialidad', 'información');
@@ -1220,9 +1298,10 @@ async function precargarContextoPregunta(
         fuentes,
       ) as { contratos?: Array<Record<string, unknown>> };
       herramientas.push('leer_contrato_completo');
-      // Formatear los contratos en texto limpio repartiendo el presupuesto equitativamente entre cada contrato
+      // En turnos de seguimiento el presupuesto de contratos es más compacto para cuidar los TPM de Groq
+      const presupuestoContratos = esSeguimiento ? 4_600 : 8_200;
       const contratosList = dataC.contratos ?? [];
-      const maxPorContrato = Math.max(2800, Math.floor(8_800 / Math.max(1, contratosList.length)));
+      const maxPorContrato = Math.max(1800, Math.floor(presupuestoContratos / Math.max(1, contratosList.length)));
       const lineasC: string[] = [];
       for (const c of contratosList) {
         const firmResumen = ((c.firmantes as Array<{ nombre: string; correo: string; estado: string }>) ?? [])
@@ -1236,49 +1315,49 @@ async function precargarContextoPregunta(
         const joined = chunk.join('\n');
         lineasC.push(joined.length > maxPorContrato ? `${joined.slice(0, maxPorContrato)}…` : joined);
       }
-      const txtC = lineasC.join('\n\n');
-      bloques.push(`EXPEDIENTE CONTRACTUAL REAL (CLÁUSULAS EXTRAÍDAS DE LOS PDFs):\n${txtC}`);
+      bloques.push(`EXPEDIENTE CONTRACTUAL REAL (CLÁUSULAS EXTRAÍDAS DE LOS PDFs):\n${lineasC.join('\n\n')}`);
     }
   }
 
-  // 2. Detectar preguntas fiscales / impuestos / facturas / compras
-  if (p.fiscal && /impuesto|seniat|semat|iva|islr|igtf|retencion|factura|compra|venta|declar|vence|tribut|caja libre/.test(norm)) {
-    const mesMatch = norm.match(/\b(202\d-(?:0[1-9]|1[0-2]))\b/);
+  // 2. Detectar preguntas fiscales / impuestos / facturas / compras (sobre la pregunta actual)
+  if (p.fiscal && /impuesto|seniat|semat|iva|islr|igtf|retencion|factura|compra|venta|declar|vence|tribut|caja libre/.test(normActual)) {
+    const mesMatch = normActual.match(/\b(202\d-(?:0[1-9]|1[0-2]))\b/);
     let per = mesMatch?.[1] ?? periodoActualVe();
-    if (/noviembre/.test(norm)) per = `${ahoraVeDate().getUTCFullYear()}-11`;
-    else if (/octubre/.test(norm)) per = `${ahoraVeDate().getUTCFullYear()}-10`;
-    else if (/diciembre/.test(norm)) per = `${ahoraVeDate().getUTCFullYear()}-12`;
-    else if (/enero/.test(norm)) per = `${ahoraVeDate().getUTCFullYear()}-01`;
-    else if (/mes pasado|mes anterior/.test(norm)) per = periodoAnterior(periodoActualVe());
-    else if (/todo el ano|anual|todos los meses|acumulado/.test(norm)) per = 'todos';
+    if (/noviembre/.test(normActual)) per = `${ahoraVeDate().getUTCFullYear()}-11`;
+    else if (/octubre/.test(normActual)) per = `${ahoraVeDate().getUTCFullYear()}-10`;
+    else if (/diciembre/.test(normActual)) per = `${ahoraVeDate().getUTCFullYear()}-12`;
+    else if (/enero/.test(normActual)) per = `${ahoraVeDate().getUTCFullYear()}-01`;
+    else if (/mes pasado|mes anterior/.test(normActual)) per = periodoAnterior(periodoActualVe());
+    else if (/todo el ano|anual|todos los meses|acumulado/.test(normActual)) per = 'todos';
 
     const dataF = await ejecutarHerramienta('consultar_fiscal', { periodo: per, incluir_detalle_facturas: true }, p, fuentes);
     herramientas.push('consultar_fiscal');
     const s = JSON.stringify(dataF);
-    bloques.push(`LIQUIDACIÓN FISCAL EXACTA (${per}):\n${s.length > 6_500 ? s.slice(0, 6_500) + '…' : s}`);
+    bloques.push(`LIQUIDACIÓN FISCAL EXACTA (${per}):\n${s.length > 5_800 ? s.slice(0, 5_800) + '…' : s}`);
   }
 
   // 3. Detectar preguntas de tareas / notas pendientes
-  if ((p.tareas || p.notas) && /tarea|pendiente|nota|checklist|vencid|tablero|entrega|hacer hoy/.test(norm)) {
+  if ((p.tareas || p.notas) && /tarea|pendiente|nota|checklist|vencid|tablero|entrega|hacer hoy/.test(normActual)) {
     const dataT = await ejecutarHerramienta('consultar_tareas_y_notas', { solo_pendientes: true }, p, fuentes);
     herramientas.push('consultar_tareas_y_notas');
     const s = JSON.stringify(dataT);
-    bloques.push(`TAREAS Y NOTAS PENDIENTES:\n${s.length > 4_200 ? s.slice(0, 4_200) + '…' : s}`);
+    bloques.push(`TAREAS Y NOTAS PENDIENTES:\n${s.length > 3_800 ? s.slice(0, 3_800) + '…' : s}`);
   }
 
-  // 4. Detectar preguntas de finanzas / deudas / caja / cobros (si ya cargamos contratos, filtrar solo lo relevante para no saturar tokens)
-  if (p.finanzas && /caja|deuda|wilmer|alejandro|roikel|cobrar|cuota|finanza|dinero|usdt|bcv|presupuesto|gasto/.test(norm)) {
+  // 4. Detectar preguntas de finanzas / deudas / caja / cobros
+  if (p.finanzas && /caja|deuda|wilmer|alejandro|roikel|cobrar|cuota|finanza|dinero|usdt|bcv|presupuesto|gasto/.test(normActual)) {
     const filtroFin = bloques.length > 0 ? pregunta.slice(0, 60) : '';
-    const dataFin = await ejecutarHerramienta('consultar_finanzas', { busqueda: filtroFin, incluir_movimientos: /movimiento|historial|cobro|pago|abono|gasto/.test(norm) }, p, fuentes);
+    const dataFin = await ejecutarHerramienta('consultar_finanzas', { busqueda: filtroFin, incluir_movimientos: /movimiento|historial|cobro|pago|abono|gasto/.test(normActual) }, p, fuentes);
     herramientas.push('consultar_finanzas');
     const s = JSON.stringify(dataFin);
-    const lim = bloques.length > 0 ? 2_200 : 4_800;
+    const lim = bloques.length > 0 ? 1_800 : 4_200;
     bloques.push(`DETALLE FINANZAS:\n${s.length > lim ? s.slice(0, lim) + '…' : s}`);
   }
 
   const unido = bloques.join('\n\n');
+  const techo = esSeguimiento ? 5_400 : 9_200;
   return {
-    bloqueExtra: unido.length > 10_200 ? `${unido.slice(0, 10_200)}…` : unido,
+    bloqueExtra: unido.length > techo ? `${unido.slice(0, techo)}…` : unido,
     fuentes,
     herramientas,
   };
@@ -1374,30 +1453,30 @@ Deno.serve(async (req) => {
         convId = String(nueva.id);
       }
 
-      // Cargar últimos 10 mensajes previos de la conversación
+      // Cargar últimos 6 mensajes previos de la conversación
       const previos = await sql`
         select rol, contenido
           from web_bonding.agente_mensajes
          where conversacion_id = ${convId}
          order by creado_en desc
-         limit 10`;
+         limit 6`;
       previos.reverse();
 
-      // Guardar mensaje del usuario
-      await sql`
-        insert into web_bonding.agente_mensajes (conversacion_id, rol, contenido)
-        values (${convId}, 'usuario', ${pregunta})`;
+      const contextoPrevio = previos
+        .filter((m) => m.rol === 'usuario')
+        .slice(-2)
+        .map((m) => String(m.contenido).slice(0, 260))
+        .join(' ');
 
       const [snapshot, precarga, modelos] = await Promise.all([
         construirSnapshotEjecutivo(u, seccionActual),
-        precargarContextoPregunta(pregunta, u.permisos),
+        precargarContextoPregunta(pregunta, u.permisos, contextoPrevio),
         obtenerModelosGroq(groqKey),
       ]);
 
-      // Si el pre-enrutador ya cargó los datos exactos (ej. cláusulas PDF o fiscal completo),
-      // evitamos una ronda extra innecesaria de tool-calling cuando ya tenemos toda la evidencia;
-      // si no precargó nada específico, habilitamos todas las herramientas para investigación autónoma.
-      const tools = precarga.bloqueExtra ? [] : definirHerramientas(u.permisos);
+      // Si el pre-enrutador ya cargó los datos exactos (o es un seguimiento corto con contexto ya cargado),
+      // evitamos cargar 1.200 tokens extra de definiciones de herramientas que disparan 413/429.
+      const tools = precarga.bloqueExtra || previos.length > 0 ? [] : definirHerramientas(u.permisos);
       const contextoSistema = [
         SYSTEM_PROMPT,
         `\n=== ESTADO EN VIVO DEL PANEL DE WEB BONDING ===\n${snapshot}`,
@@ -1406,9 +1485,9 @@ Deno.serve(async (req) => {
 
       const mensajesGroq: ChatMsg[] = [
         { role: 'system', content: contextoSistema },
-        ...previos.slice(-6).map((m) => ({
+        ...previos.slice(-4).map((m) => ({
           role: m.rol === 'usuario' ? 'user' : 'assistant',
-          content: String(m.contenido).slice(0, 1800),
+          content: String(m.contenido).slice(0, 1100),
         })),
         { role: 'user', content: pregunta },
       ];
@@ -1422,6 +1501,11 @@ Deno.serve(async (req) => {
         precarga.fuentes,
         precarga.herramientas,
       );
+
+      // Guardar ambos mensajes únicamente cuando Groq respondió con éxito (sin dejar burbujas huérfanas si falla)
+      await sql`
+        insert into web_bonding.agente_mensajes (conversacion_id, rol, contenido)
+        values (${convId}, 'usuario', ${pregunta})`;
 
       const [msgGuardado] = await sql`
         insert into web_bonding.agente_mensajes (conversacion_id, rol, contenido, fuentes, herramientas, modelo)

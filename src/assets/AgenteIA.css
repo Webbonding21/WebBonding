@@ -481,9 +481,15 @@
 @keyframes ag-latir { from { opacity: .35; transform: scale(.85); } to { opacity: 1; transform: scale(1.15); } }
 
 .ag-error {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
   margin: 0 14px 8px; padding: 8px 12px; border-radius: 10px;
   background: #FEF2F2; color: #B91C1C; border: 1px solid #FECACA; font-size: .8rem; font-weight: 500;
 }
+.ag-error__retry {
+  flex: none; padding: 4px 10px; border-radius: 7px; border: 1px solid currentColor;
+  background: transparent; color: inherit; font: 700 .75rem var(--font-body); cursor: pointer;
+}
+.ag-error__retry:hover { background: rgba(185, 28, 28, .12); }
 
 /* ── Barra de entrada inferior ── */
 .ag-pie {

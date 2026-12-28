@@ -297,6 +297,7 @@ export default function AgenteIA({ seccionActual = 'inicio', acceso, modo, setMo
   const [entrada, setEntrada] = useState('');
   const [pensando, setPensando] = useState(false);
   const [error, setError] = useState('');
+  const [ultimoFalloPregunta, setUltimoFalloPregunta] = useState('');
   const [copiadoId, setCopiadoId] = useState(null);
 
   // Dictado de voz con Whisper
@@ -401,9 +402,11 @@ export default function AgenteIA({ seccionActual = 'inicio', acceso, modo, setMo
     if (!q || pensando || transcribiendo) return;
     setEntrada('');
     setError('');
+    setUltimoFalloPregunta('');
     setHistorialMini(false);
 
-    const tempMsg = { id: `u-${Date.now()}`, rol: 'usuario', contenido: q, creado_en: new Date().toISOString() };
+    const tempId = `u-${Date.now()}`;
+    const tempMsg = { id: tempId, rol: 'usuario', contenido: q, creado_en: new Date().toISOString() };
     setMensajes((ms) => [...ms, tempMsg]);
     setPensando(true);
 
@@ -420,6 +423,9 @@ export default function AgenteIA({ seccionActual = 'inicio', acceso, modo, setMo
         return [{ ...r.conversacion, total_mensajes: (cs.find((c) => c.id === r.conversacion.id)?.total_mensajes ?? 0) + 2 }, ...sin];
       });
     } catch (e) {
+      // Retirar burbuja temporal y ofrecer Reintentar en 1 clic
+      setMensajes((ms) => ms.filter((m) => m.id !== tempId));
+      setUltimoFalloPregunta(q);
       setError(e.message || 'No se pudo responder ahora. Intenta de nuevo.');
     } finally {
       setPensando(false);
@@ -709,7 +715,16 @@ export default function AgenteIA({ seccionActual = 'inicio', acceso, modo, setMo
               </div>
             </div>
 
-            {error && <p className="ag-error" role="alert">{error}</p>}
+            {error && (
+              <div className="ag-error" role="alert">
+                <span>{error}</span>
+                {ultimoFalloPregunta && !pensando && (
+                  <button type="button" className="ag-error__retry" onClick={() => enviar(ultimoFalloPregunta)}>
+                    Reintentar
+                  </button>
+                )}
+              </div>
+            )}
 
             <footer className="ag-pie">
               <div className="ag-pie__inner">
