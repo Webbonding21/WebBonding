@@ -4,12 +4,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  FiBell, FiCheckSquare, FiDownload, FiMoon, FiPlus, FiSearch, FiSidebar, FiSun,
+  FiBell, FiCheckSquare, FiCpu, FiDownload, FiMaximize2, FiMoon, FiPlus, FiSearch, FiSidebar, FiSun,
 } from 'react-icons/fi';
 import { cargarTableroTareas } from '../../lib/tareas';
 
 export default function PaletaComandos({
-  abierta, cerrar, secciones, aqui, tema, alternarTema, alternarLado, abrirNotis, puedeInstalar, instalarPwa, puedeTareas,
+  abierta, cerrar, secciones, aqui, tema, alternarTema, alternarLado, abrirNotis, abrirAgente, puedeInstalar, instalarPwa, puedeTareas,
 }) {
   const navegar = useNavigate();
   const [q, setQ] = useState('');
@@ -31,6 +31,18 @@ export default function PaletaComandos({
 
   const items = useMemo(() => {
     const acciones = [
+      ...(abrirAgente ? [
+        {
+          id: 'act-agente-mini', grupo: 'Acciones rápidas', nombre: 'Abrir Agente IA Web Bonding (mini ventana)',
+          sub: '⌘J · Contratos, fiscal, finanzas y tareas', icono: FiCpu,
+          hacer: () => abrirAgente('mini'),
+        },
+        {
+          id: 'act-agente-full', grupo: 'Acciones rápidas', nombre: 'Abrir Agente IA en pantalla completa',
+          sub: 'Espacio completo con historial', icono: FiMaximize2,
+          hacer: () => abrirAgente('completa'),
+        },
+      ] : []),
       ...(puedeTareas ? [{
         id: 'act-nueva-tarea', grupo: 'Acciones rápidas', nombre: 'Ir a Tareas y crear pendiente',
         sub: '/admin/tareas', icono: FiPlus,
@@ -81,7 +93,7 @@ export default function PaletaComandos({
     const texto = q.trim().toLowerCase();
     if (!texto) return [...acciones, ...secs, ...tLista.slice(0, 5)];
     return todos.filter((x) => `${x.nombre} ${x.sub ?? ''} ${x.grupo}`.toLowerCase().includes(texto)).slice(0, 18);
-  }, [secciones, tareas, q, tema, puedeTareas, puedeInstalar, aqui, navegar, alternarTema, alternarLado, abrirNotis, instalarPwa]);
+  }, [secciones, tareas, q, tema, puedeTareas, puedeInstalar, aqui, navegar, alternarTema, alternarLado, abrirNotis, abrirAgente, instalarPwa]);
 
   useEffect(() => { setSel(0); }, [q]);
 

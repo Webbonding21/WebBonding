@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Helmet } from 'react-helmet-async';
 import { Link, Navigate, useLocation, useParams } from 'react-router-dom';
 import {
-  FiAlertTriangle, FiArrowLeft, FiArrowUpRight, FiBell, FiDownload, FiLogOut, FiMenu, FiMoon, FiSearch, FiSidebar, FiSun, FiX,
+  FiAlertTriangle, FiArrowLeft, FiArrowUpRight, FiBell, FiCpu, FiDownload, FiLogOut, FiMenu, FiMoon, FiSearch, FiSidebar, FiSun, FiX,
 } from 'react-icons/fi';
 import { supabaseR4 } from '../components/r4/r4Api';
 import AccesoEquipo from '../components/AccesoEquipo';
@@ -21,6 +21,7 @@ import Tareas from '../components/admin/Tareas';
 import NotasPendientes from '../components/admin/NotasPendientes';
 import CentroNotificaciones from '../components/admin/CentroNotificaciones';
 import PaletaComandos from '../components/admin/PaletaComandos';
+import AgenteIA from '../components/admin/AgenteIA';
 import PanelLeads from '../components/leads/PanelLeads';
 import { GRUPOS, ROLES, SECCIONES, seccionDe } from '../components/admin/secciones';
 import { DEMO, leadsNuevos, resumenContenido } from '../components/admin/datos';
@@ -151,6 +152,7 @@ function Panel({ sesion, acceso, recargarAcceso, tema, alternarTema }) {
   const [noLeidas, setNoLeidas] = useState(0);
   const [notisAbiertas, setNotisAbiertas] = useState(false);
   const [paletaAbierta, setPaletaAbierta] = useState(false);
+  const [agenteModo, setAgenteModo] = useState('cerrado');
   const [eventoInstalar, setEventoInstalar] = useState(null);
   const [avisoIOS, setAvisoIOS] = useState(false);
   const [pushEstado, setPushEstado] = useState(null);
@@ -233,12 +235,15 @@ function Panel({ sesion, acceso, recargarAcceso, tema, alternarTema }) {
     if (esIOS() && !esStandalone()) setAvisoIOS((v) => !v);
   }, [eventoInstalar]);
 
-  // Atajos globales estilo Notion: ⌘K / Ctrl+K (paleta) y ⌘\ / Ctrl+\ (sidebar)
+  // Atajos globales estilo Notion: ⌘K / Ctrl+K (paleta), ⌘J / Ctrl+J (Agente IA) y ⌘\ / Ctrl+\ (sidebar)
   useEffect(() => {
     const atajo = (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setPaletaAbierta((v) => !v);
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') {
+        e.preventDefault();
+        setAgenteModo((m) => (m === 'cerrado' ? 'mini' : 'cerrado'));
       } else if ((e.metaKey || e.ctrlKey) && e.key === '\\') {
         e.preventDefault();
         alternarLado();
@@ -303,6 +308,9 @@ function Panel({ sesion, acceso, recargarAcceso, tema, alternarTema }) {
         <div className="pn-tools">
           <button type="button" className="pn-tools__cmd" onClick={() => setPaletaAbierta(true)} title="Buscar rápido o ejecutar acción (⌘K)">
             <FiSearch aria-hidden="true" /> <span>Buscar…</span> <kbd>⌘K</kbd>
+          </button>
+          <button type="button" className="pn-tools__btn" onClick={() => setAgenteModo((m) => (m === 'cerrado' ? 'mini' : 'cerrado'))} aria-label="Agente IA Web Bonding" title="Agente IA Web Bonding (⌘J)">
+            <FiCpu aria-hidden="true" />
           </button>
           <button type="button" className="pn-tools__btn" onClick={() => setNotisAbiertas(true)} aria-label="Notificaciones" title="Notificaciones y Push">
             <FiBell aria-hidden="true" />
@@ -381,6 +389,9 @@ function Panel({ sesion, acceso, recargarAcceso, tema, alternarTema }) {
           </button>
           <span className="pn-tope__titulo">{seccion.id === 'inicio' ? 'Panel' : seccion.nombre}</span>
           <div className="pn-tope__acc">
+            <button type="button" className="pn-tope__btn" onClick={() => setAgenteModo((m) => (m === 'cerrado' ? 'mini' : 'cerrado'))} aria-label="Agente IA Web Bonding" title="Agente IA">
+              <FiCpu aria-hidden="true" />
+            </button>
             <button type="button" className="pn-tope__btn" onClick={() => setPaletaAbierta(true)} aria-label="Buscar rápido">
               <FiSearch aria-hidden="true" />
             </button>
@@ -468,9 +479,16 @@ function Panel({ sesion, acceso, recargarAcceso, tema, alternarTema }) {
         alternarTema={alternarTema}
         alternarLado={alternarLado}
         abrirNotis={() => setNotisAbiertas(true)}
+        abrirAgente={(m = 'mini') => setAgenteModo(m)}
         puedeInstalar={mostrarInstalar}
         instalarPwa={instalarPwa}
         puedeTareas={veTareas}
+      />
+      <AgenteIA
+        seccionActual={seccion.id}
+        acceso={acceso}
+        modo={agenteModo}
+        setModo={setAgenteModo}
       />
     </div>
   );
