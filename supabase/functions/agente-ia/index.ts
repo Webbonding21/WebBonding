@@ -732,19 +732,22 @@ async function ejecutarHerramienta(
          order by d.orden asc`;
 
       const documentosOut = [];
-      for (const d of docs) {
+      const docsOrdenados = [...docs].sort((a, b) => {
+        const peso = (nom: string) => (/operaci|mensual|propiedad|servicio/i.test(nom) ? 0 : /desarrollo|entrega|finiquito/i.test(nom) ? 1 : 2);
+        return peso(String(a.nombre)) - peso(String(b.nombre)) || Number(a.orden) - Number(b.orden);
+      });
+      for (const d of docsOrdenados) {
         let texto = d.texto ? String(d.texto) : '';
         if (!texto && d.ruta) {
           texto = await extraerTextoPdfBajoPedido(String(d.id), String(d.ruta));
         }
         const nom = String(d.nombre);
-        const esOperacion = /operaci|mensual|propiedad|servicio|desarrollo/i.test(nom);
+        const esOperacion = /operaci|mensual|propiedad|servicio/i.test(nom);
         const esNda = /confidencialidad|nda/i.test(nom);
         const preguntaSobreNda = temas.some((t) => /confiden|secreto|nda/i.test(t));
-        // Si hay varios contratos y no preguntaron específicamente por el NDA, resumir el NDA a 600 chars para dar prioridad a las cláusulas operativas/pago
         const limite = matches.length > 1
-          ? (esOperacion ? 3600 : esNda && !preguntaSobreNda ? 0 : 450)
-          : (esOperacion ? 5600 : esNda && !preguntaSobreNda ? 450 : 1200);
+          ? (esOperacion ? 3500 : esNda && !preguntaSobreNda ? 0 : 400)
+          : (esOperacion ? 5600 : esNda && !preguntaSobreNda ? 450 : 1000);
         if (limite === 0) {
           documentosOut.push({ nombre: d.nombre, paginas: d.paginas, extracto_clausulas: '(NDA vigente firmado; subsiste tras desconexión)' });
           continue;
@@ -1219,13 +1222,13 @@ async function precargarContextoPregunta(
       herramientas.push('leer_contrato_completo');
       // Formatear los contratos en texto limpio repartiendo el presupuesto equitativamente entre cada contrato
       const contratosList = dataC.contratos ?? [];
-      const maxPorContrato = Math.max(2400, Math.floor(8_600 / Math.max(1, contratosList.length)));
+      const maxPorContrato = Math.max(2800, Math.floor(8_800 / Math.max(1, contratosList.length)));
       const lineasC: string[] = [];
       for (const c of contratosList) {
+        const firmResumen = ((c.firmantes as Array<{ nombre: string; correo: string; estado: string }>) ?? [])
+          .map((f) => `${f.nombre} (${f.correo}, ${f.estado})`).join('; ');
         const chunk: string[] = [
-          `### CONTRATO ${c.codigo} — ${c.titulo} | Estado: ${c.estado} | Firmado: ${c.completado_en || 'pendiente'}`,
-          `Firmantes: ${JSON.stringify(c.firmantes)}`,
-          `Plan de pagos: ${JSON.stringify(c.plan_pagos)}`,
+          `### CONTRATO ${c.codigo} — ${c.titulo} | Estado: ${c.estado} | Firmado: ${c.completado_en || 'pendiente'} | Firmantes: ${firmResumen}`,
         ];
         for (const d of (c.documentos_pdf as Array<{ nombre: string; paginas: number; extracto_clausulas: string }> ?? [])) {
           chunk.push(`[PDF: ${d.nombre} (${d.paginas} págs)]\n${d.extracto_clausulas}`);
