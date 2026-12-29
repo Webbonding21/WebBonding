@@ -210,9 +210,26 @@
   text-decoration: line-through;
   color: rgba(243, 239, 230, .58);
 }
+.npp-item__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin-top: 4px;
+}
+.npp-item__fecha {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: .73rem;
+  color: rgba(243, 239, 230, .52);
+}
+.npp-item__fecha svg {
+  font-size: .72rem;
+  flex: none;
+}
 .npp-item__txt small {
-  display: block;
-  margin-top: 3px;
+  display: inline-block;
   font-size: .74rem;
   color: #C8F23A;
 }

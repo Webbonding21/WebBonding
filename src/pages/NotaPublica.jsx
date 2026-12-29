@@ -4,14 +4,36 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Helmet } from 'react-helmet-async';
 import { useParams } from 'react-router-dom';
-import { FiCheck, FiCheckCircle, FiClock, FiRefreshCw } from 'react-icons/fi';
+import { FiCalendar, FiCheck, FiCheckCircle, FiClock, FiRefreshCw } from 'react-icons/fi';
 import { verNotaPublica } from '../lib/notas';
 import '../assets/NotaPublica.css';
 
 const fmtFecha = (iso) => {
   if (!iso) return '';
   try {
-    return new Intl.DateTimeFormat('es-VE', { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(iso));
+    return new Intl.DateTimeFormat('es-VE', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      timeZone: 'America/Caracas',
+    }).format(new Date(iso));
+  } catch {
+    return '';
+  }
+};
+
+const fmtFechaRegistro = (iso) => {
+  if (!iso) return '';
+  try {
+    const fecha = new Date(iso);
+    const dia = fmtFecha(iso);
+    const hora = new Intl.DateTimeFormat('es-VE', {
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true,
+      timeZone: 'America/Caracas',
+    }).format(fecha);
+    return `${dia} · ${hora}`;
   } catch {
     return '';
   }
@@ -141,8 +163,17 @@ export default function NotaPublica() {
                   </span>
                   <div className="npp-item__txt">
                     <p>{item.texto}</p>
-                    {item.hecha && item.hecha_en && (
-                      <small>Completado el {fmtFecha(item.hecha_en)}</small>
+                    {(item.created_at || (item.hecha && item.hecha_en)) && (
+                      <div className="npp-item__meta">
+                        {item.created_at && (
+                          <span className="npp-item__fecha">
+                            <FiCalendar aria-hidden="true" /> Registrada: {fmtFechaRegistro(item.created_at)}
+                          </span>
+                        )}
+                        {item.hecha && item.hecha_en && (
+                          <small>Completado el {fmtFecha(item.hecha_en)}</small>
+                        )}
+                      </div>
                     )}
                   </div>
                 </div>

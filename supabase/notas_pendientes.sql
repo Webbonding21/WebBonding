@@ -467,6 +467,7 @@ begin
       'texto', i.texto,
       'hecha', i.hecha,
       'hecha_en', i.hecha_en,
+      'created_at', i.created_at,
       'orden', i.orden
     )
     order by i.orden asc, i.created_at asc

@@ -7,7 +7,7 @@
 // - Enlace público compartible de solo lectura (/notas/:token) para que el cliente vea el progreso en vivo.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  FiArchive, FiArrowLeft, FiCheck, FiCheckSquare, FiCopy, FiEdit2, FiExternalLink, FiLink2, FiMic,
+  FiArchive, FiArrowLeft, FiCalendar, FiCheck, FiCheckSquare, FiCopy, FiEdit2, FiExternalLink, FiLink2, FiMic,
   FiPause, FiPlay, FiPlus, FiRefreshCw, FiSearch, FiShare2, FiSquare, FiTrash2, FiUpload, FiX, FiZap,
 } from 'react-icons/fi';
 import {
@@ -20,10 +20,23 @@ import '../../assets/NotasPendientes.css';
 
 const COLORES = ['#2E37FF', '#7B2FBE', '#16A34A', '#D97706', '#FF5A3C', '#0891B2', '#DB2777'];
 
-const fmtFechaCorta = (iso) => {
+const fmtFechaRegistro = (iso) => {
   if (!iso) return '';
   try {
-    return new Intl.DateTimeFormat('es-VE', { day: 'numeric', month: 'short' }).format(new Date(iso));
+    const fecha = new Date(iso);
+    const dia = new Intl.DateTimeFormat('es-VE', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      timeZone: 'America/Caracas',
+    }).format(fecha);
+    const hora = new Intl.DateTimeFormat('es-VE', {
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true,
+      timeZone: 'America/Caracas',
+    }).format(fecha);
+    return `${dia} · ${hora}`;
   } catch {
     return '';
   }
@@ -820,12 +833,17 @@ export default function NotasPendientes({ alCambiar }) {
                             onKeyDown={(e) => alTeclaLinea(e, item, idx)}
                             onPaste={(e) => alPegarLinea(e, item)}
                           />
-                          {(item.origen === 'ia' || item.hecha) && (
+                          {(item.created_at || item.origen === 'ia' || item.hecha) && (
                             <div className="np-fila__meta">
                               {item.origen === 'ia' && <span className="np-tag-ia"><FiZap aria-hidden="true" /> IA</span>}
+                              {item.created_at && (
+                                <span className="np-fila__fecha" title={`Registrada el ${fmtFechaRegistro(item.created_at)}`}>
+                                  <FiCalendar aria-hidden="true" /> {fmtFechaRegistro(item.created_at)}
+                                </span>
+                              )}
                               {item.hecha && (
-                                <span>
-                                  Listo{item.hecha_por_nombre ? ` · ${item.hecha_por_nombre}` : ''}{item.hecha_en ? ` · ${fmtFechaCorta(item.hecha_en)}` : ''}
+                                <span className="np-fila__hecha">
+                                  · Listo{item.hecha_por_nombre ? ` (${item.hecha_por_nombre})` : ''}{item.hecha_en ? ` · ${fmtFechaRegistro(item.hecha_en)}` : ''}
                                 </span>
                               )}
                             </div>

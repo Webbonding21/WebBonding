@@ -751,9 +751,23 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 5px 8px;
   font-size: .71rem;
   color: var(--ink-60);
+}
+.np-fila__fecha {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  opacity: .84;
+}
+.np-fila__fecha svg {
+  font-size: .7rem;
+  flex: none;
+}
+.np-fila__hecha {
+  color: #15803D;
+  font-weight: 600;
 }
 .np-tag-ia {
   display: inline-flex;
@@ -1055,6 +1069,9 @@
 [data-wb-tema="oscuro"] .np-tag-ia {
   background: rgba(168, 100, 240, .24);
   color: #D7B4FF;
+}
+[data-wb-tema="oscuro"] .np-fila__hecha {
+  color: #C8F23A;
 }
 [data-wb-tema="oscuro"] .np-btn-compartir {
   background: rgba(243, 239, 230, .06);
