@@ -4,7 +4,14 @@ import { createClient } from '@supabase/supabase-js';
 
 export const supabaseR4 = createClient(
   import.meta.env.VITE_R4_SUPABASE_URL,
-  import.meta.env.VITE_R4_SUPABASE_ANON_KEY
+  import.meta.env.VITE_R4_SUPABASE_ANON_KEY,
+  {
+    realtime: {
+      params: {
+        eventsPerSecond: 20,
+      },
+    },
+  },
 );
 
 export const BUCKET = 'recaudos';

@@ -11,9 +11,10 @@ import {
   FiPause, FiPlay, FiPlus, FiRefreshCw, FiSearch, FiShare2, FiSquare, FiTrash2, FiUpload, FiX, FiZap,
 } from 'react-icons/fi';
 import {
-  actualizarItemNota, borrarHojaNota, borrarItemNota, crearItemNota, crearItemsLoteNota,
-  extraerChecklistConIA, extraerChecklistDeAudioConIA, guardarHojaNota, listarHojasNotas,
-  obtenerHojaNota, regenerarTokenNota, urlPublicaNota,
+  actualizarItemNota, borrarHojaNota, borrarItemNota, conectarHojaEnVivo, conectarNotasGlobal,
+  crearItemNota, crearItemsLoteNota, crearSesionNotasId, extraerChecklistConIA,
+  extraerChecklistDeAudioConIA, guardarHojaNota, listarHojasNotas, obtenerHojaNota,
+  regenerarTokenNota, urlPublicaNota,
 } from '../../lib/notas';
 import { crearGrabadorVoz, guardarMic, listarMicrofonos, micGuardado } from '../../lib/grabadorVoz';
 import '../../assets/NotasPendientes.css';
@@ -48,7 +49,7 @@ function autoAltura(el) {
   el.style.height = `${el.scrollHeight}px`;
 }
 
-export default function NotasPendientes({ alCambiar }) {
+export default function NotasPendientes({ alCambiar, usuarioNombre = 'Equipo' }) {
   const [hojas, setHojas] = useState([]);
   const [cargandoLista, setCargandoLista] = useState(true);
   const [activaId, setActivaId] = useState(null);
@@ -57,6 +58,12 @@ export default function NotasPendientes({ alCambiar }) {
   const [cargandoHoja, setCargandoHoja] = useState(false);
   const [error, setError] = useState('');
   const [guardando, setGuardando] = useState(false);
+
+  // Colaboración en tiempo real (presencia + escritura en vivo tecla a tecla)
+  const [estadoVivo, setEstadoVivo] = useState('conectando');
+  const [conectados, setConectados] = useState([]);
+  const [remotosEscribiendo, setRemotosEscribiendo] = useState({});
+  const [tituloRemoto, setTituloRemoto] = useState(null);
 
   // Navegación / filtros
   const [movilDetalle, setMovilDetalle] = useState(false);
@@ -74,10 +81,32 @@ export default function NotasPendientes({ alCambiar }) {
   // Refs para experiencia instantánea estilo Apple Notes / Notion sin perder teclas
   const inputsRef = useRef(new Map());
   const focoPendienteRef = useRef(null); // { id, pos: 'inicio' | 'fin' }
+  const focoItemIdRef = useRef(null); // id o _key del renglón con cursor activo localmente
+  const focoTituloRef = useRef(false);
   const timersTextoRef = useRef(new Map());
   const promesasCreacionRef = useRef(new Map()); // tempId -> Promise<realId>
   const tempARealRef = useRef(new Map()); // tempId -> realId
   const tituloTimerRef = useRef(null);
+
+  // Refs de canales Realtime y throttles de tecleo
+  const sessionIdRef = useRef(crearSesionNotasId());
+  const canalGlobalRef = useRef(null);
+  const canalHojaRef = useRef(null);
+  const hojaRef = useRef(null);
+  const alCambiarRef = useRef(alCambiar);
+  const typingThrottleRef = useRef(new Map()); // key -> { lastSent, timer, pendingPayload }
+  const tituloThrottleRef = useRef({ lastSent: 0, timer: null, pending: null });
+  const remotosTimersRef = useRef(new Map()); // itemId -> timeoutId
+  const tituloRemotoTimerRef = useRef(null);
+  const globalRefreshTimerRef = useRef(null);
+
+  const nombreCorto = useMemo(
+    () => (usuarioNombre || 'Equipo').trim().split(/\s+/)[0] || 'Equipo',
+    [usuarioNombre],
+  );
+
+  useEffect(() => { hojaRef.current = hoja; }, [hoja]);
+  useEffect(() => { alCambiarRef.current = alCambiar; }, [alCambiar]);
 
   const resolverIdReal = useCallback(async (id) => {
     if (!String(id).startsWith('tmp-')) return id;
@@ -152,10 +181,10 @@ export default function NotasPendientes({ alCambiar }) {
     autoAltura(el);
   }, [items]);
 
-  // Ajustar altura de todos los textareas al cambiar de hoja o filtro
+  // Ajustar altura de todos los textareas al cambiar de hoja, filtro o escritura remota
   useEffect(() => {
     inputsRef.current.forEach((el) => autoAltura(el));
-  }, [items.length, filtro, busqHoja, activaId]);
+  }, [items, filtro, busqHoja, activaId]);
 
   // Actualizar contadores de la hoja activa en el sidebar al vuelo
   const sincronizarConteosSidebar = useCallback((hojaId, listaItems) => {
@@ -167,6 +196,378 @@ export default function NotasPendientes({ alCambiar }) {
         ? { ...h, total_items: validos.length, pendientes, hechos, updated_at: new Date().toISOString() }
         : h
     )));
+  }, []);
+
+  // Re-sincronización silenciosa contra BD sin pisar ningún renglón que el usuario esté editando localmente
+  const sincronizarHojaSilenciosa = useCallback(async (id) => {
+    if (!id) return;
+    try {
+      const res = await obtenerHojaNota(id);
+      if (hojaRef.current?.id !== id) return;
+      if (!focoTituloRef.current && res.hoja) {
+        setHoja((prev) => (prev ? { ...prev, ...res.hoja } : res.hoja));
+      }
+      const remotos = res.items ?? [];
+      setItems((prev) => {
+        const localesPorId = new Map();
+        const temporalesLocales = [];
+        prev.forEach((it) => {
+          if (String(it.id).startsWith('tmp-') && !it._remotoTemp) {
+            temporalesLocales.push(it);
+          } else {
+            localesPorId.set(it.id, it);
+          }
+        });
+        const merged = remotos.map((srv) => {
+          const loc = localesPorId.get(srv.id);
+          if (!loc) return srv;
+          const editandoAqui = focoItemIdRef.current === srv.id
+            || focoItemIdRef.current === loc._key
+            || timersTextoRef.current.has(srv.id)
+            || timersTextoRef.current.has(loc._key);
+          return editandoAqui
+            ? { ...srv, _key: loc._key, texto: loc.texto }
+            : { ...srv, _key: loc._key };
+        });
+        const todos = [...merged, ...temporalesLocales].sort((a, b) => Number(a.orden) - Number(b.orden));
+        sincronizarConteosSidebar(id, todos);
+        return todos;
+      });
+    } catch { /* noop */ }
+  }, [sincronizarConteosSidebar]);
+
+  // ── Canal Global del Panel (actualiza sidebar al vuelo si otra PC crea/borra/edita cualquier hoja) ─────────
+  useEffect(() => {
+    const conn = conectarNotasGlobal({
+      sessionId: sessionIdRef.current,
+      onEvento: (ev, payload) => {
+        if (globalRefreshTimerRef.current) clearTimeout(globalRefreshTimerRef.current);
+        globalRefreshTimerRef.current = setTimeout(() => {
+          cargarLista(true);
+          alCambiarRef.current?.();
+          if (ev === 'hoja_borrada' && payload?.hojaId && hojaRef.current?.id === payload.hojaId) {
+            setActivaId(null);
+          }
+        }, 220);
+      },
+    });
+    canalGlobalRef.current = conn;
+    return () => {
+      if (globalRefreshTimerRef.current) clearTimeout(globalRefreshTimerRef.current);
+      conn.desconectar();
+      canalGlobalRef.current = null;
+    };
+  }, [cargarLista]);
+
+  // ── Canal en Vivo de la Hoja Activa (Broadcast letra por letra + Presence) ─────────────────────────────────
+  const tokenActivo = hoja?.token_publico || '';
+  const hojaIdActiva = hoja?.id || '';
+
+  useEffect(() => {
+    const remotosTimers = remotosTimersRef.current;
+    setRemotosEscribiendo({});
+    setTituloRemoto(null);
+    setConectados([]);
+    remotosTimers.forEach((t) => clearTimeout(t));
+    remotosTimers.clear();
+    if (tituloRemotoTimerRef.current) {
+      clearTimeout(tituloRemotoTimerRef.current);
+      tituloRemotoTimerRef.current = null;
+    }
+
+    if (!tokenActivo || !hojaIdActiva) {
+      setEstadoVivo('desconectado');
+      return undefined;
+    }
+
+    const marcarEscribiendoRemoto = (claveId, info) => {
+      if (!claveId) return;
+      setRemotosEscribiendo((prev) => ({ ...prev, [claveId]: info }));
+      const prevT = remotosTimersRef.current.get(claveId);
+      if (prevT) clearTimeout(prevT);
+      const t = setTimeout(() => {
+        remotosTimersRef.current.delete(claveId);
+        setRemotosEscribiendo((prev) => {
+          if (!prev[claveId]) return prev;
+          const next = { ...prev };
+          delete next[claveId];
+          return next;
+        });
+      }, 2400);
+      remotosTimersRef.current.set(claveId, t);
+    };
+
+    const limpiarEscribiendoRemoto = (claveId) => {
+      if (!claveId) return;
+      const prevT = remotosTimersRef.current.get(claveId);
+      if (prevT) {
+        clearTimeout(prevT);
+        remotosTimersRef.current.delete(claveId);
+      }
+      setRemotosEscribiendo((prev) => {
+        if (!prev[claveId]) return prev;
+        const next = { ...prev };
+        delete next[claveId];
+        return next;
+      });
+    };
+
+    let reconectoAntes = false;
+    const conn = conectarHojaEnVivo({
+      tokenPublico: tokenActivo,
+      sessionId: sessionIdRef.current,
+      nombre: nombreCorto,
+      rol: 'equipo',
+      onEstado: (st) => {
+        setEstadoVivo(st);
+        if (st === 'conectado' && reconectoAntes) {
+          sincronizarHojaSilenciosa(hojaIdActiva);
+        }
+        if (st === 'reconectando') reconectoAntes = true;
+      },
+      onPresencia: (lista) => setConectados(lista),
+      onEvento: (ev, p) => {
+        if (ev === 'typing_item') {
+          const targetId = p.itemId || p.tempId;
+          if (!targetId) return;
+          marcarEscribiendoRemoto(targetId, { nombre: p.nombre || 'Equipo', color: p.color || '#2E37FF', senderId: p.senderId });
+
+          setItems((prev) => {
+            const idx = prev.findIndex((it) => it.id === p.itemId || (p.tempId && (it.id === p.tempId || it._key === p.tempId)));
+            if (idx >= 0) {
+              const cur = prev[idx];
+              // No pisar el cursor si el usuario local está tecleando en esta misma línea
+              if (focoItemIdRef.current === cur.id || focoItemIdRef.current === cur._key) {
+                return prev;
+              }
+              const prox = prev.map((it, i) => (i === idx ? { ...it, texto: p.texto ?? it.texto } : it));
+              sincronizarConteosSidebar(hojaIdActiva, prox);
+              return prox;
+            }
+            // Nueva línea remota que el otro usuario empezó a teclear antes de terminar el INSERT
+            const nuevoRemoto = {
+              id: targetId,
+              _key: p.tempId || targetId,
+              _remotoTemp: String(targetId).startsWith('tmp-'),
+              hoja_id: hojaIdActiva,
+              orden: p.orden ?? (prev.reduce((m, x) => Math.max(m, Number(x.orden) || 0), 0) + 1000),
+              texto: p.texto ?? '',
+              hecha: false,
+              origen: 'manual',
+              hecha_en: null,
+              hecha_por_nombre: null,
+              created_at: p.created_at || new Date().toISOString(),
+            };
+            const prox = [...prev, nuevoRemoto].sort((a, b) => Number(a.orden) - Number(b.orden));
+            sincronizarConteosSidebar(hojaIdActiva, prox);
+            return prox;
+          });
+          return;
+        }
+
+        if (ev === 'typing_stop') {
+          limpiarEscribiendoRemoto(p.itemId);
+          if (p.tempId) limpiarEscribiendoRemoto(p.tempId);
+          return;
+        }
+
+        if (ev === 'typing_titulo') {
+          setTituloRemoto({ nombre: p.nombre || 'Equipo', color: p.color || '#2E37FF' });
+          if (tituloRemotoTimerRef.current) clearTimeout(tituloRemotoTimerRef.current);
+          tituloRemotoTimerRef.current = setTimeout(() => setTituloRemoto(null), 2200);
+          if (!focoTituloRef.current && typeof p.titulo === 'string') {
+            setHoja((prev) => (prev ? { ...prev, titulo: p.titulo } : prev));
+            setHojas((prev) => prev.map((h) => (h.id === hojaIdActiva ? { ...h, titulo: p.titulo } : h)));
+          }
+          return;
+        }
+
+        if (ev === 'item_creado' && p.item) {
+          const srv = p.item;
+          if (p.tempId && p.tempId !== srv.id) {
+            setRemotosEscribiendo((prev) => {
+              if (!prev[p.tempId]) return prev;
+              const next = { ...prev, [srv.id]: prev[p.tempId] };
+              delete next[p.tempId];
+              return next;
+            });
+          }
+          setItems((prev) => {
+            const idx = prev.findIndex((it) => it.id === srv.id || (p.tempId && (it.id === p.tempId || it._key === p.tempId)));
+            let prox;
+            if (idx >= 0) {
+              const cur = prev[idx];
+              prox = prev.map((it, i) => (
+                i === idx
+                  ? { ...srv, _key: cur._key || p.tempId || srv.id, _remotoTemp: false, texto: cur._remotoTemp ? (srv.texto || cur.texto) : srv.texto }
+                  : it
+              ));
+            } else {
+              prox = [...prev, { ...srv, _key: p.tempId || srv.id }].sort((a, b) => Number(a.orden) - Number(b.orden));
+            }
+            sincronizarConteosSidebar(hojaIdActiva, prox);
+            return prox;
+          });
+          alCambiarRef.current?.();
+          return;
+        }
+
+        if (ev === 'items_lote' && Array.isArray(p.items) && p.items.length) {
+          setItems((prev) => {
+            const ids = new Set(prev.map((x) => x.id));
+            const nuevos = p.items.filter((x) => x?.id && !ids.has(x.id));
+            if (!nuevos.length) return prev;
+            const prox = [...prev, ...nuevos].sort((a, b) => Number(a.orden) - Number(b.orden));
+            sincronizarConteosSidebar(hojaIdActiva, prox);
+            return prox;
+          });
+          alCambiarRef.current?.();
+          return;
+        }
+
+        if (ev === 'item_actualizado' && p.item) {
+          const srv = p.item;
+          setItems((prev) => {
+            const idx = prev.findIndex((it) => it.id === srv.id);
+            let prox;
+            if (idx >= 0) {
+              const cur = prev[idx];
+              const editandoAqui = focoItemIdRef.current === cur.id || focoItemIdRef.current === cur._key;
+              prox = prev.map((it, i) => (
+                i === idx
+                  ? { ...it, ...srv, _key: cur._key, texto: editandoAqui ? cur.texto : srv.texto }
+                  : it
+              ));
+            } else {
+              prox = [...prev, srv].sort((a, b) => Number(a.orden) - Number(b.orden));
+            }
+            sincronizarConteosSidebar(hojaIdActiva, prox);
+            return prox;
+          });
+          alCambiarRef.current?.();
+          return;
+        }
+
+        if (ev === 'item_borrado') {
+          limpiarEscribiendoRemoto(p.itemId);
+          if (p.tempId) limpiarEscribiendoRemoto(p.tempId);
+          setItems((prev) => {
+            const prox = prev.filter((it) => it.id !== p.itemId && (!p.tempId || (it.id !== p.tempId && it._key !== p.tempId)));
+            sincronizarConteosSidebar(hojaIdActiva, prox);
+            return prox;
+          });
+          alCambiarRef.current?.();
+          return;
+        }
+
+        if (ev === 'hoja_actualizada' && p.hoja) {
+          setHoja((prev) => (prev ? { ...prev, ...p.hoja } : p.hoja));
+          setHojas((prev) => prev.map((h) => (h.id === hojaIdActiva ? { ...h, ...p.hoja } : h)));
+        }
+      },
+    });
+
+    canalHojaRef.current = conn;
+
+    // Al volver a la pestaña / despertar el equipo, re-sincronizar silenciosamente
+    const alVolverVisible = () => {
+      if (document.visibilityState === 'visible') {
+        cargarLista(true);
+        sincronizarHojaSilenciosa(hojaIdActiva);
+      }
+    };
+    document.addEventListener('visibilitychange', alVolverVisible);
+
+    return () => {
+      document.removeEventListener('visibilitychange', alVolverVisible);
+      conn.desconectar();
+      canalHojaRef.current = null;
+      remotosTimers.forEach((t) => clearTimeout(t));
+      remotosTimers.clear();
+      if (tituloRemotoTimerRef.current) {
+        clearTimeout(tituloRemotoTimerRef.current);
+        tituloRemotoTimerRef.current = null;
+      }
+    };
+  }, [tokenActivo, hojaIdActiva, nombreCorto, cargarLista, sincronizarConteosSidebar, sincronizarHojaSilenciosa]);
+
+  // Helper con throttle de 65 ms (leading + trailing) para transmitir letra por letra sin saturar el socket
+  const emitirTypingItem = useCallback((item, valor) => {
+    const realId = tempARealRef.current.get(item.id) || item.id;
+    const tempId = item._key && String(item._key).startsWith('tmp-') ? item._key : (String(item.id).startsWith('tmp-') ? item.id : null);
+    const key = tempId || realId;
+    const payload = {
+      itemId: realId,
+      tempId,
+      texto: valor,
+      orden: item.orden,
+      created_at: item.created_at,
+    };
+
+    const st = typingThrottleRef.current.get(key) || { lastSent: 0, timer: null, pendingPayload: null };
+    const ahora = Date.now();
+    const transcurrido = ahora - st.lastSent;
+    if (transcurrido >= 65) {
+      if (st.timer) {
+        clearTimeout(st.timer);
+        st.timer = null;
+      }
+      st.lastSent = ahora;
+      st.pendingPayload = null;
+      canalHojaRef.current?.enviar('typing_item', payload);
+    } else {
+      st.pendingPayload = payload;
+      if (!st.timer) {
+        st.timer = setTimeout(() => {
+          st.timer = null;
+          st.lastSent = Date.now();
+          if (st.pendingPayload) {
+            canalHojaRef.current?.enviar('typing_item', st.pendingPayload);
+            st.pendingPayload = null;
+          }
+        }, 65 - transcurrido);
+      }
+    }
+    typingThrottleRef.current.set(key, st);
+  }, []);
+
+  const emitirTypingStop = useCallback((item) => {
+    const realId = tempARealRef.current.get(item.id) || item.id;
+    const tempId = item._key && String(item._key).startsWith('tmp-') ? item._key : (String(item.id).startsWith('tmp-') ? item.id : null);
+    const key = tempId || realId;
+    const st = typingThrottleRef.current.get(key);
+    if (st?.timer) {
+      clearTimeout(st.timer);
+      st.timer = null;
+      if (st.pendingPayload) {
+        canalHojaRef.current?.enviar('typing_item', st.pendingPayload);
+        st.pendingPayload = null;
+      }
+    }
+    canalHojaRef.current?.enviar('typing_stop', { itemId: realId, tempId });
+  }, []);
+
+  const emitirTypingTitulo = useCallback((titulo) => {
+    const st = tituloThrottleRef.current;
+    const ahora = Date.now();
+    if (ahora - st.lastSent >= 75) {
+      if (st.timer) { clearTimeout(st.timer); st.timer = null; }
+      st.lastSent = ahora;
+      st.pending = null;
+      canalHojaRef.current?.enviar('typing_titulo', { titulo });
+    } else {
+      st.pending = titulo;
+      if (!st.timer) {
+        st.timer = setTimeout(() => {
+          st.timer = null;
+          st.lastSent = Date.now();
+          if (st.pending !== null) {
+            canalHojaRef.current?.enviar('typing_titulo', { titulo: st.pending });
+            st.pending = null;
+          }
+        }, 75 - (ahora - st.lastSent));
+      }
+    }
   }, []);
 
   // ── Acciones sobre ítems (Bloc de Notas interactivo) ───────────────────────────────────────────────────────
@@ -221,18 +622,32 @@ export default function NotasPendientes({ alCambiar }) {
       sincronizarConteosSidebar(hojaId, prox);
       return prox;
     });
+    // Anunciar inmediatamente en vivo que se abrió una nueva línea
+    canalHojaRef.current?.enviar('typing_item', {
+      itemId: tempId,
+      tempId,
+      texto: textoInicial,
+      orden: ordenNuevo,
+      created_at: nuevoOpt.created_at,
+    });
 
     setGuardando(true);
     const promesa = crearItemNota({ hojaId, texto: textoInicial, orden: ordenNuevo, origen: 'manual' })
       .then((real) => {
         tempARealRef.current.set(tempId, real.id);
+        const el = inputsRef.current.get(tempId);
+        const textoVivo = el ? el.value : textoInicial;
         setItems((prev) => prev.map((it) => (
           it.id === tempId
             ? { ...real, _key: it._key ?? tempId, texto: it.texto, hecha: it.hecha }
             : it
         )));
+        canalHojaRef.current?.enviar('item_creado', {
+          tempId,
+          item: { ...real, texto: textoVivo },
+        });
+        canalGlobalRef.current?.enviar('hoja_items_cambiados', { hojaId });
         // Si el usuario ya escribió algo mientras se creaba el UUID, guardarlo de una vez sin desmontar el input
-        const el = inputsRef.current.get(tempId);
         if (el && el.value !== textoInicial) {
           actualizarItemNota(real.id, { texto: el.value }).catch(() => {});
         }
@@ -242,6 +657,7 @@ export default function NotasPendientes({ alCambiar }) {
       .catch((e) => {
         setError(e.message || 'No se pudo guardar la nueva línea.');
         setItems((prev) => prev.filter((it) => it.id !== tempId));
+        canalHojaRef.current?.enviar('item_borrado', { itemId: tempId, tempId });
         throw e;
       })
       .finally(() => {
@@ -259,6 +675,8 @@ export default function NotasPendientes({ alCambiar }) {
       sincronizarConteosSidebar(hojaId, prox);
       return prox;
     });
+    // Retransmitir cada tecla en vivo (~65 ms) al resto de computadoras y al enlace público
+    emitirTypingItem(item, valor);
 
     const prevTimer = timersTextoRef.current.get(item.id);
     if (prevTimer) clearTimeout(prevTimer);
@@ -268,7 +686,11 @@ export default function NotasPendientes({ alCambiar }) {
       if (!realId) return;
       setGuardando(true);
       try {
-        await actualizarItemNota(realId, { texto: valor });
+        const act = await actualizarItemNota(realId, { texto: valor });
+        if (act) {
+          canalHojaRef.current?.enviar('item_actualizado', { item: act });
+          canalGlobalRef.current?.enviar('hoja_items_cambiados', { hojaId });
+        }
         alCambiar?.();
       } catch (e) {
         setError(e.message || 'No se pudo guardar el texto.');
@@ -277,7 +699,7 @@ export default function NotasPendientes({ alCambiar }) {
       }
     }, 360);
     timersTextoRef.current.set(item.id, t);
-  }, [resolverIdReal, sincronizarConteosSidebar, alCambiar]);
+  }, [resolverIdReal, sincronizarConteosSidebar, emitirTypingItem, alCambiar]);
 
   const guardarTextoInmediato = useCallback(async (item, valor) => {
     const prevTimer = timersTextoRef.current.get(item.id);
@@ -288,17 +710,22 @@ export default function NotasPendientes({ alCambiar }) {
     const realId = await resolverIdReal(item.id);
     if (!realId) return;
     try {
-      await actualizarItemNota(realId, { texto: valor });
+      const act = await actualizarItemNota(realId, { texto: valor });
+      if (act) {
+        canalHojaRef.current?.enviar('item_actualizado', { item: act });
+        canalGlobalRef.current?.enviar('hoja_items_cambiados', { hojaId: item.hoja_id });
+      }
     } catch { /* se reintentará al editar */ }
   }, [resolverIdReal]);
 
   const alternarCheck = useCallback(async (item) => {
     const proxHecha = !item.hecha;
     const hojaId = item.hoja_id;
+    const ahoraIso = new Date().toISOString();
     setItems((prev) => {
       const prox = prev.map((it) => (
         it.id === item.id
-          ? { ...it, hecha: proxHecha, hecha_en: proxHecha ? new Date().toISOString() : null }
+          ? { ...it, hecha: proxHecha, hecha_en: proxHecha ? ahoraIso : null }
           : it
       ));
       sincronizarConteosSidebar(hojaId, prox);
@@ -307,11 +734,17 @@ export default function NotasPendientes({ alCambiar }) {
 
     const realId = await resolverIdReal(item.id);
     if (!realId) return;
+    // Aviso inmediato optimista antes de que vuelva el RPC
+    canalHojaRef.current?.enviar('item_actualizado', {
+      item: { ...item, id: realId, hecha: proxHecha, hecha_en: proxHecha ? ahoraIso : null },
+    });
     setGuardando(true);
     try {
       const act = await actualizarItemNota(realId, { hecha: proxHecha });
       if (act) {
         setItems((prev) => prev.map((it) => (it.id === realId ? { ...it, ...act } : it)));
+        canalHojaRef.current?.enviar('item_actualizado', { item: act });
+        canalGlobalRef.current?.enviar('hoja_items_cambiados', { hojaId });
       }
       alCambiar?.();
     } catch (e) {
@@ -324,6 +757,7 @@ export default function NotasPendientes({ alCambiar }) {
 
   const eliminarLinea = useCallback(async (item, enfocarAnteriorId = null) => {
     const hojaId = item.hoja_id;
+    const tempId = item._key && String(item._key).startsWith('tmp-') ? item._key : (String(item.id).startsWith('tmp-') ? item.id : null);
     const prevTimer = timersTextoRef.current.get(item.id);
     if (prevTimer) {
       clearTimeout(prevTimer);
@@ -339,10 +773,12 @@ export default function NotasPendientes({ alCambiar }) {
     });
 
     const realId = await resolverIdReal(item.id);
+    canalHojaRef.current?.enviar('item_borrado', { itemId: realId || item.id, tempId });
     if (!realId) return;
     setGuardando(true);
     try {
       await borrarItemNota(realId);
+      canalGlobalRef.current?.enviar('hoja_items_cambiados', { hojaId });
       alCambiar?.();
     } catch (e) {
       setError(e.message || 'No se pudo borrar la línea.');
@@ -449,6 +885,10 @@ export default function NotasPendientes({ alCambiar }) {
         sincronizarConteosSidebar(item.hoja_id, prox);
         return prox;
       });
+      if (nuevos?.length) {
+        canalHojaRef.current?.enviar('items_lote', { items: nuevos });
+        canalGlobalRef.current?.enviar('hoja_items_cambiados', { hojaId: item.hoja_id });
+      }
       alCambiar?.();
     } catch (err) {
       setError(err.message || 'No se pudieron pegar las líneas.');
@@ -462,12 +902,17 @@ export default function NotasPendientes({ alCambiar }) {
     if (!hoja) return;
     setHoja((h) => ({ ...h, titulo: nuevoTitulo }));
     setHojas((prev) => prev.map((h) => (h.id === hoja.id ? { ...h, titulo: nuevoTitulo } : h)));
+    emitirTypingTitulo(nuevoTitulo);
     if (tituloTimerRef.current) clearTimeout(tituloTimerRef.current);
     tituloTimerRef.current = setTimeout(async () => {
       const limpio = nuevoTitulo.trim();
       if (!limpio) return;
       try {
-        await guardarHojaNota(hoja.id, { titulo: limpio });
+        const act = await guardarHojaNota(hoja.id, { titulo: limpio });
+        if (act) {
+          canalHojaRef.current?.enviar('hoja_actualizada', { hoja: act });
+          canalGlobalRef.current?.enviar('hoja_actualizada', { hojaId: hoja.id });
+        }
       } catch { /* noop */ }
     }, 500);
   };
@@ -521,9 +966,12 @@ export default function NotasPendientes({ alCambiar }) {
       setItems([primerItem]);
       setMovilDetalle(true);
       focoPendienteRef.current = { id: primerItem.id, pos: 'fin' };
+      canalGlobalRef.current?.enviar('hoja_creada', { hojaId: res.id });
     } else {
       setHoja(res);
       await cargarLista(true);
+      canalHojaRef.current?.enviar('hoja_actualizada', { hoja: res });
+      canalGlobalRef.current?.enviar('hoja_actualizada', { hojaId: res.id });
     }
     setModalHoja(null);
     alCambiar?.();
@@ -535,12 +983,15 @@ export default function NotasPendientes({ alCambiar }) {
       const prox = !hoja.archivada;
       await guardarHojaNota(hoja.id, { titulo: hoja.titulo, archivada: prox });
       await cargarLista(false);
+      canalGlobalRef.current?.enviar('hoja_actualizada', { hojaId: hoja.id });
       setModalHoja(null);
       alCambiar?.();
       return;
     }
     if (!window.confirm(`¿Borrar definitivamente la hoja «${hoja.titulo}» y todos sus pendientes?`)) return;
-    await borrarHojaNota(hoja.id);
+    const borradaId = hoja.id;
+    await borrarHojaNota(borradaId);
+    canalGlobalRef.current?.enviar('hoja_borrada', { hojaId: borradaId });
     setModalHoja(null);
     setMovilDetalle(false);
     await cargarLista(false);
@@ -553,16 +1004,25 @@ export default function NotasPendientes({ alCambiar }) {
     setGuardando(true);
     try {
       const nuevos = await crearItemsLoteNota({ hojaId: hoja.id, textos, origen: 'ia' });
+      let vaciaBorradaId = null;
       setItems((prev) => {
         // Quitar línea vacía solitaria si la hoja estaba recién creada
         const sinVacia = prev.length === 1 && !prev[0].texto.trim() ? [] : prev;
         if (prev.length === 1 && !prev[0].texto.trim() && !String(prev[0].id).startsWith('tmp-')) {
+          vaciaBorradaId = prev[0].id;
           borrarItemNota(prev[0].id).catch(() => {});
         }
         const prox = [...sinVacia, ...nuevos].sort((a, b) => Number(a.orden) - Number(b.orden));
         sincronizarConteosSidebar(hoja.id, prox);
         return prox;
       });
+      if (vaciaBorradaId) {
+        canalHojaRef.current?.enviar('item_borrado', { itemId: vaciaBorradaId });
+      }
+      if (nuevos?.length) {
+        canalHojaRef.current?.enviar('items_lote', { items: nuevos });
+        canalGlobalRef.current?.enviar('hoja_items_cambiados', { hojaId: hoja.id });
+      }
       setFiltro('todos');
       setModalIA(null);
       alCambiar?.();
@@ -594,6 +1054,11 @@ export default function NotasPendientes({ alCambiar }) {
   const existentesPendientes = useMemo(
     () => items.filter((i) => !i.hecha && i.texto.trim().length > 0).map((i) => i.texto.trim()),
     [items],
+  );
+
+  const otrosConectados = useMemo(
+    () => conectados.filter((c) => c.sessionId !== sessionIdRef.current),
+    [conectados],
   );
 
   return (
@@ -703,6 +1168,8 @@ export default function NotasPendientes({ alCambiar }) {
                       type="text"
                       className="np-hoja__titulo-in"
                       value={hoja.titulo}
+                      onFocus={() => { focoTituloRef.current = true; }}
+                      onBlur={() => { focoTituloRef.current = false; }}
                       onChange={(e) => editarTituloInline(e.target.value)}
                       aria-label="Título de la hoja"
                     />
@@ -712,6 +1179,28 @@ export default function NotasPendientes({ alCambiar }) {
                       <span className={`np-hoja__estado-sync${guardando ? ' is-guardando' : ''}`}>
                         {guardando ? 'Guardando…' : 'Guardado en la nube'}
                       </span>
+                      <span
+                        className={`np-vivo-pill is-${estadoVivo}`}
+                        title={
+                          otrosConectados.length
+                            ? `Viendo esta hoja ahora: ${otrosConectados.map((c) => c.nombre).join(', ')}`
+                            : 'Sincronización automática en tiempo real'
+                        }
+                      >
+                        <i aria-hidden="true" />
+                        {estadoVivo === 'conectado'
+                          ? (otrosConectados.length > 0
+                              ? `En vivo · ${otrosConectados.length + 1} conectados`
+                              : 'En vivo')
+                          : estadoVivo === 'reconectando'
+                            ? 'Reconectando…'
+                            : 'Conectando…'}
+                      </span>
+                      {tituloRemoto && (
+                        <span className="np-escribiendo-badge" style={{ '--np-who': tituloRemoto.color }}>
+                          <i aria-hidden="true" /> {tituloRemoto.nombre} editando título…
+                        </span>
+                      )}
                     </div>
                   </div>
 
@@ -823,6 +1312,7 @@ export default function NotasPendientes({ alCambiar }) {
                     {itemsVisibles.map((item, idx) => {
                       const rowKey = item._key || item.id;
                       const mostrarSeparadorHistorial = filtro === 'todos' && idx === primerHechoIdx;
+                      const quienEscribe = remotosEscribiendo[item.id] || remotosEscribiendo[rowKey] || null;
                       return (
                         <div key={rowKey} className="np-fila-wrap">
                           {mostrarSeparadorHistorial && (
@@ -839,7 +1329,10 @@ export default function NotasPendientes({ alCambiar }) {
                               </div>
                             </>
                           )}
-                          <div className={`np-fila${item.hecha ? ' is-hecha' : ''}`}>
+                          <div
+                            className={`np-fila${item.hecha ? ' is-hecha' : ''}${quienEscribe ? ' is-remoto-escribiendo' : ''}`}
+                            style={quienEscribe ? { '--np-who': quienEscribe.color } : undefined}
+                          >
                             <button
                               type="button"
                               className={`np-check${item.hecha ? ' is-hecha' : ''}`}
@@ -864,6 +1357,13 @@ export default function NotasPendientes({ alCambiar }) {
                                 className="np-linea-in"
                                 value={item.texto}
                                 placeholder="Ej. Cambiar el color del botón de pago…"
+                                onFocus={() => { focoItemIdRef.current = item.id; }}
+                                onBlur={() => {
+                                  if (focoItemIdRef.current === item.id || focoItemIdRef.current === rowKey) {
+                                    focoItemIdRef.current = null;
+                                  }
+                                  emitirTypingStop(item);
+                                }}
                                 onChange={(e) => {
                                   autoAltura(e.currentTarget);
                                   cambiarTexto(item, e.currentTarget.value);
@@ -871,8 +1371,13 @@ export default function NotasPendientes({ alCambiar }) {
                                 onKeyDown={(e) => alTeclaLinea(e, item, idx)}
                                 onPaste={(e) => alPegarLinea(e, item)}
                               />
-                              {(item.created_at || item.origen === 'ia' || item.hecha) && (
+                              {(item.created_at || item.origen === 'ia' || item.hecha || quienEscribe) && (
                                 <div className="np-fila__meta">
+                                  {quienEscribe && (
+                                    <span className="np-escribiendo-badge" style={{ '--np-who': quienEscribe.color }}>
+                                      <i aria-hidden="true" /> {quienEscribe.nombre} escribiendo…
+                                    </span>
+                                  )}
                                   {item.origen === 'ia' && <span className="np-tag-ia"><FiZap aria-hidden="true" /> IA</span>}
                                   {item.created_at && (
                                     <span className="np-fila__fecha" title={`Registrada el ${fmtFechaRegistro(item.created_at)}`}>

@@ -250,6 +250,74 @@
   font-size: .72rem;
   flex: none;
 }
+
+.npp-top__der {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.npp-vivo-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 99px;
+  font-size: .74rem;
+  font-weight: 700;
+  background: rgba(200, 242, 58, .14);
+  color: #C8F23A;
+  border: 1px solid rgba(200, 242, 58, .32);
+}
+.npp-vivo-pill i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #C8F23A;
+  box-shadow: 0 0 0 3px rgba(200, 242, 58, .22);
+  animation: npp-pulso 1.8s ease-in-out infinite;
+}
+.npp-vivo-pill.is-conectando,
+.npp-vivo-pill.is-reconectando {
+  background: rgba(217, 119, 6, .18);
+  color: #FCD34D;
+  border-color: rgba(252, 211, 77, .35);
+}
+.npp-vivo-pill.is-conectando i,
+.npp-vivo-pill.is-reconectando i {
+  background: #FCD34D;
+}
+
+.npp-item.is-remoto-escribiendo {
+  background: rgba(200, 242, 58, .06);
+  border-left: 3px solid #C8F23A;
+  padding-left: 10px;
+  border-radius: 10px;
+}
+
+.npp-escribiendo-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 99px;
+  font-size: .7rem;
+  font-weight: 700;
+  background: rgba(200, 242, 58, .18);
+  color: #C8F23A;
+}
+.npp-escribiendo-badge i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #C8F23A;
+  animation: npp-pulso 1s ease-in-out infinite;
+}
+
+@keyframes npp-pulso {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: .4; transform: scale(.78); }
+}
 .npp-item__txt small {
   display: inline-block;
   font-size: .74rem;

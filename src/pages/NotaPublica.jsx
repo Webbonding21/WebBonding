@@ -1,11 +1,11 @@
 // src/pages/NotaPublica.jsx
 // Hoja pública compartible de «Notas Pendientes» para clientes (/notas/:token).
-// Solo lectura, acceso por token único, sin login, muestra el checklist vivo y progreso en tiempo real.
-import { useCallback, useEffect, useMemo, useState } from 'react';
+// Solo lectura, acceso por token único, sin login, muestra el checklist y la escritura del equipo EN TIEMPO REAL.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Helmet } from 'react-helmet-async';
 import { useParams } from 'react-router-dom';
 import { FiCalendar, FiCheck, FiCheckCircle, FiClock, FiRefreshCw } from 'react-icons/fi';
-import { verNotaPublica } from '../lib/notas';
+import { conectarHojaEnVivo, crearSesionNotasId, verNotaPublica } from '../lib/notas';
 import '../assets/NotaPublica.css';
 
 const fmtFecha = (iso) => {
@@ -46,6 +46,11 @@ export default function NotaPublica() {
   const [refrescando, setRefrescando] = useState(false);
   const [error, setError] = useState('');
   const [filtro, setFiltro] = useState('todos'); // todos | pendientes | listos
+  const [estadoVivo, setEstadoVivo] = useState('conectando');
+  const [remotosEscribiendo, setRemotosEscribiendo] = useState({});
+
+  const sessionIdRef = useRef(crearSesionNotasId());
+  const remotosTimersRef = useRef(new Map());
 
   const cargar = useCallback(async (silencioso = false) => {
     if (silencioso) setRefrescando(true); else setCargando(true);
@@ -63,12 +68,178 @@ export default function NotaPublica() {
 
   useEffect(() => { cargar(false); }, [cargar]);
 
+  const encontrada = Boolean(datos?.encontrada && datos?.hoja);
+
+  // Suscripción en vivo (Broadcast + Presence) usando el mismo token secreto de la hoja
+  useEffect(() => {
+    if (!encontrada || !token) return undefined;
+    const remotosTimers = remotosTimersRef.current;
+
+    const marcarEscribiendo = (claveId, info) => {
+      if (!claveId) return;
+      setRemotosEscribiendo((prev) => ({ ...prev, [claveId]: info }));
+      const prevT = remotosTimersRef.current.get(claveId);
+      if (prevT) clearTimeout(prevT);
+      const t = setTimeout(() => {
+        remotosTimersRef.current.delete(claveId);
+        setRemotosEscribiendo((prev) => {
+          if (!prev[claveId]) return prev;
+          const next = { ...prev };
+          delete next[claveId];
+          return next;
+        });
+      }, 2400);
+      remotosTimersRef.current.set(claveId, t);
+    };
+
+    const limpiarEscribiendo = (claveId) => {
+      if (!claveId) return;
+      const prevT = remotosTimersRef.current.get(claveId);
+      if (prevT) { clearTimeout(prevT); remotosTimersRef.current.delete(claveId); }
+      setRemotosEscribiendo((prev) => {
+        if (!prev[claveId]) return prev;
+        const next = { ...prev };
+        delete next[claveId];
+        return next;
+      });
+    };
+
+    let reconectoAntes = false;
+    const conn = conectarHojaEnVivo({
+      tokenPublico: token,
+      sessionId: sessionIdRef.current,
+      nombre: 'Cliente',
+      rol: 'cliente',
+      onEstado: (st) => {
+        setEstadoVivo(st);
+        if (st === 'conectado' && reconectoAntes) cargar(true);
+        if (st === 'reconectando') reconectoAntes = true;
+      },
+      onEvento: (ev, p) => {
+        if (ev === 'typing_item') {
+          const targetId = p.itemId || p.tempId;
+          if (!targetId) return;
+          marcarEscribiendo(targetId, { nombre: p.nombre || 'Equipo', color: p.color || '#C8F23A' });
+          setDatos((prev) => {
+            if (!prev?.encontrada) return prev;
+            const lista = prev.items ?? [];
+            const idx = lista.findIndex((it) => it.id === p.itemId || (p.tempId && (it.id === p.tempId || it._key === p.tempId)));
+            if (idx >= 0) {
+              const prox = lista.map((it, i) => (i === idx ? { ...it, texto: p.texto ?? it.texto } : it));
+              return { ...prev, hoja: { ...prev.hoja, updated_at: new Date().toISOString() }, items: prox };
+            }
+            const nuevo = {
+              id: targetId,
+              _key: p.tempId || targetId,
+              texto: p.texto ?? '',
+              hecha: false,
+              hecha_en: null,
+              orden: p.orden ?? (lista.reduce((m, x) => Math.max(m, Number(x.orden) || 0), 0) + 1000),
+              created_at: p.created_at || new Date().toISOString(),
+            };
+            return { ...prev, hoja: { ...prev.hoja, updated_at: new Date().toISOString() }, items: [...lista, nuevo] };
+          });
+          return;
+        }
+
+        if (ev === 'typing_stop') {
+          limpiarEscribiendo(p.itemId);
+          if (p.tempId) limpiarEscribiendo(p.tempId);
+          return;
+        }
+
+        if (ev === 'typing_titulo' && typeof p.titulo === 'string') {
+          setDatos((prev) => (prev?.hoja ? { ...prev, hoja: { ...prev.hoja, titulo: p.titulo } } : prev));
+          return;
+        }
+
+        if (ev === 'item_creado' && p.item) {
+          const srv = p.item;
+          setDatos((prev) => {
+            if (!prev?.encontrada) return prev;
+            const lista = prev.items ?? [];
+            const idx = lista.findIndex((it) => it.id === srv.id || (p.tempId && (it.id === p.tempId || it._key === p.tempId)));
+            const prox = idx >= 0
+              ? lista.map((it, i) => (i === idx ? { ...it, ...srv, _key: it._key || p.tempId || srv.id } : it))
+              : [...lista, { ...srv, _key: p.tempId || srv.id }];
+            return { ...prev, hoja: { ...prev.hoja, updated_at: new Date().toISOString() }, items: prox };
+          });
+          return;
+        }
+
+        if (ev === 'items_lote' && Array.isArray(p.items) && p.items.length) {
+          setDatos((prev) => {
+            if (!prev?.encontrada) return prev;
+            const lista = prev.items ?? [];
+            const ids = new Set(lista.map((x) => x.id));
+            const nuevos = p.items.filter((x) => x?.id && !ids.has(x.id));
+            if (!nuevos.length) return prev;
+            return { ...prev, hoja: { ...prev.hoja, updated_at: new Date().toISOString() }, items: [...lista, ...nuevos] };
+          });
+          return;
+        }
+
+        if (ev === 'item_actualizado' && p.item) {
+          const srv = p.item;
+          setDatos((prev) => {
+            if (!prev?.encontrada) return prev;
+            const lista = prev.items ?? [];
+            const idx = lista.findIndex((it) => it.id === srv.id);
+            const prox = idx >= 0
+              ? lista.map((it, i) => (i === idx ? { ...it, ...srv } : it))
+              : [...lista, srv];
+            return { ...prev, hoja: { ...prev.hoja, updated_at: new Date().toISOString() }, items: prox };
+          });
+          return;
+        }
+
+        if (ev === 'item_borrado') {
+          limpiarEscribiendo(p.itemId);
+          if (p.tempId) limpiarEscribiendo(p.tempId);
+          setDatos((prev) => {
+            if (!prev?.encontrada) return prev;
+            const prox = (prev.items ?? []).filter((it) => it.id !== p.itemId && (!p.tempId || (it.id !== p.tempId && it._key !== p.tempId)));
+            return { ...prev, hoja: { ...prev.hoja, updated_at: new Date().toISOString() }, items: prox };
+          });
+          return;
+        }
+
+        if (ev === 'hoja_actualizada' && p.hoja) {
+          if (p.hoja.compartida === false || p.hoja.archivada === true) {
+            cargar(true);
+            return;
+          }
+          setDatos((prev) => (prev?.hoja ? { ...prev, hoja: { ...prev.hoja, ...p.hoja } } : prev));
+        }
+      },
+    });
+
+    const alVolverVisible = () => {
+      if (document.visibilityState === 'visible') cargar(true);
+    };
+    document.addEventListener('visibilitychange', alVolverVisible);
+
+    return () => {
+      document.removeEventListener('visibilitychange', alVolverVisible);
+      conn.desconectar();
+      remotosTimers.forEach((t) => clearTimeout(t));
+      remotosTimers.clear();
+    };
+  }, [encontrada, token, cargar]);
+
   const hoja = datos?.hoja ?? null;
-  const items = useMemo(() => datos?.items ?? [], [datos]);
+  const items = useMemo(
+    () => (datos?.items ?? []).filter((it) => {
+      const clave = it._key || it.id;
+      return (it.texto || '').trim().length > 0 || Boolean(remotosEscribiendo[it.id] || remotosEscribiendo[clave]);
+    }),
+    [datos, remotosEscribiendo],
+  );
 
   const stats = useMemo(() => {
-    const total = items.length;
-    const hechos = items.filter((i) => i.hecha).length;
+    const validos = items.filter((i) => (i.texto || '').trim().length > 0);
+    const total = validos.length;
+    const hechos = validos.filter((i) => i.hecha).length;
     const pendientes = total - hechos;
     const pct = total ? Math.round((hechos / total) * 100) : 0;
     return { total, hechos, pendientes, pct };
@@ -109,10 +280,16 @@ export default function NotaPublica() {
           <span><b>Web Bonding</b> · Seguimiento en vivo</span>
         </a>
         {hoja && (
-          <button type="button" className="npp-refresh" onClick={() => cargar(true)} disabled={refrescando}>
-            <FiRefreshCw className={refrescando ? 'npp-girar' : ''} aria-hidden="true" />
-            <span>{refrescando ? 'Actualizando…' : 'Actualizar'}</span>
-          </button>
+          <div className="npp-top__der">
+            <span className={`npp-vivo-pill is-${estadoVivo}`}>
+              <i aria-hidden="true" />
+              {estadoVivo === 'conectado' ? 'En vivo' : estadoVivo === 'reconectando' ? 'Reconectando…' : 'Conectando…'}
+            </span>
+            <button type="button" className="npp-refresh" onClick={() => cargar(true)} disabled={refrescando}>
+              <FiRefreshCw className={refrescando ? 'npp-girar' : ''} aria-hidden="true" />
+              <span>{refrescando ? 'Actualizando…' : 'Actualizar'}</span>
+            </button>
+          </div>
         )}
       </header>
 
@@ -172,35 +349,44 @@ export default function NotaPublica() {
                     ? '¡Todo está completado por ahora!'
                     : 'Aún no hay puntos registrados en esta vista.'}
                 </p>
-              ) : visibles.map((item, idx) => (
-                <div key={item.id}>
-                  {filtro === 'todos' && idx === primerHechoIdx && (
-                    <div className="npp-historial-sep">
-                      <span>Completadas · Historial ({hechosVisibles})</span>
-                    </div>
-                  )}
-                  <div className={`npp-item${item.hecha ? ' is-hecha' : ''}`}>
-                    <span className={`npp-box${item.hecha ? ' is-hecha' : ''}`} aria-hidden="true">
-                      {item.hecha && <FiCheck />}
-                    </span>
-                    <div className="npp-item__txt">
-                      <p>{item.texto}</p>
-                      {(item.created_at || (item.hecha && item.hecha_en)) && (
-                        <div className="npp-item__meta">
-                          {item.created_at && (
-                            <span className="npp-item__fecha">
-                              <FiCalendar aria-hidden="true" /> Registrada: {fmtFechaRegistro(item.created_at)}
-                            </span>
-                          )}
-                          {item.hecha && item.hecha_en && (
-                            <small>Completado el {fmtFecha(item.hecha_en)}</small>
-                          )}
-                        </div>
-                      )}
+              ) : visibles.map((item, idx) => {
+                const clave = item._key || item.id;
+                const quienEscribe = remotosEscribiendo[item.id] || remotosEscribiendo[clave] || null;
+                return (
+                  <div key={clave}>
+                    {filtro === 'todos' && idx === primerHechoIdx && (
+                      <div className="npp-historial-sep">
+                        <span>Completadas · Historial ({hechosVisibles})</span>
+                      </div>
+                    )}
+                    <div className={`npp-item${item.hecha ? ' is-hecha' : ''}${quienEscribe ? ' is-remoto-escribiendo' : ''}`}>
+                      <span className={`npp-box${item.hecha ? ' is-hecha' : ''}`} aria-hidden="true">
+                        {item.hecha && <FiCheck />}
+                      </span>
+                      <div className="npp-item__txt">
+                        <p>{item.texto || (quienEscribe ? '…' : '')}</p>
+                        {(item.created_at || (item.hecha && item.hecha_en) || quienEscribe) && (
+                          <div className="npp-item__meta">
+                            {quienEscribe && (
+                              <span className="npp-escribiendo-badge">
+                                <i aria-hidden="true" /> {quienEscribe.nombre} escribiendo…
+                              </span>
+                            )}
+                            {item.created_at && (
+                              <span className="npp-item__fecha">
+                                <FiCalendar aria-hidden="true" /> Registrada: {fmtFechaRegistro(item.created_at)}
+                              </span>
+                            )}
+                            {item.hecha && item.hecha_en && (
+                              <small>Completado el {fmtFecha(item.hecha_en)}</small>
+                            )}
+                          </div>
+                        )}
+                      </div>
                     </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </article>
         )}

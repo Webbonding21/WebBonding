@@ -453,7 +453,12 @@ function Panel({ sesion, acceso, recargarAcceso, tema, alternarTema }) {
             </div>
           ) : seccion.vista === 'inicio' ? <Inicio acceso={acceso} resumen={resumen} tareasResumen={tareasRes} aqui={aqui} />
             : seccion.vista === 'tareas' ? <Tareas yo={sesion.user?.id} alCambiar={refrescar} />
-              : seccion.vista === 'notas' ? <NotasPendientes alCambiar={refrescar} />
+              : seccion.vista === 'notas' ? (
+                  <NotasPendientes
+                    alCambiar={refrescar}
+                    usuarioNombre={acceso.nombre || sesion.user?.email?.split('@')[0] || 'Equipo'}
+                  />
+                )
                 : seccion.vista === 'leads' ? <PanelLeads rol={rol} alCambiar={refrescar} />
                 : seccion.vista === 'equipo' ? <Equipo yo={sesion.user?.id} alCambiarRoles={recargarAcceso} />
                   : seccion.vista === 'contratos' ? <Contratos />

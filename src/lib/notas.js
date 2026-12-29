@@ -379,3 +379,174 @@ export async function extraerChecklistDeAudioConIA({
   if (!r.ok) throw new Error(j.error || `Error de IA de voz (${r.status})`);
   return j;
 }
+
+// ── Tiempo real (Supabase Realtime Broadcast + Presence) ─────────────────────────────────────────────────────
+// Funciona sin relajar RLS (las tablas siguen 100 % privadas vía RPCs) y entrega pulsaciones de tecla,
+// altas, checks y ediciones en ~30-60 ms entre computadoras del equipo y el enlace compartido (/notas/:token).
+
+const COLORES_PRESENCIA = ['#2E37FF', '#7B2FBE', '#0891B2', '#16A34A', '#D97706', '#DB2777', '#FF5A3C'];
+
+export function crearSesionNotasId() {
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID();
+    }
+  } catch { /* fallback */ }
+  return `ses-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+}
+
+export function colorDeSesion(seed = '') {
+  let h = 0;
+  for (let i = 0; i < seed.length; i += 1) {
+    h = ((h << 5) - h + seed.charCodeAt(i)) | 0;
+  }
+  return COLORES_PRESENCIA[Math.abs(h) % COLORES_PRESENCIA.length];
+}
+
+const EVENTOS_HOJA = [
+  'typing_item',
+  'typing_stop',
+  'typing_titulo',
+  'item_creado',
+  'items_lote',
+  'item_actualizado',
+  'item_borrado',
+  'hoja_actualizada',
+];
+
+const EVENTOS_GLOBALES = [
+  'hoja_creada',
+  'hoja_actualizada',
+  'hoja_borrada',
+  'hoja_items_cambiados',
+];
+
+export function conectarNotasGlobal({ sessionId, onEvento }) {
+  if (DEMO) {
+    return { enviar: () => {}, desconectar: () => {} };
+  }
+  const ch = supabaseR4.channel('notas:panel-global', {
+    config: { broadcast: { self: false } },
+  });
+
+  let listo = false;
+  EVENTOS_GLOBALES.forEach((ev) => {
+    ch.on('broadcast', { event: ev }, ({ payload }) => {
+      if (!payload || payload.senderId === sessionId) return;
+      onEvento?.(ev, payload);
+    });
+  });
+
+  ch.subscribe((status) => {
+    listo = status === 'SUBSCRIBED';
+  });
+
+  return {
+    enviar(event, payload = {}) {
+      if (!listo) return;
+      ch.send({
+        type: 'broadcast',
+        event,
+        payload: { ...payload, senderId: sessionId, ts: Date.now() },
+      }).catch(() => {});
+    },
+    desconectar() {
+      listo = false;
+      supabaseR4.removeChannel(ch);
+    },
+  };
+}
+
+export function conectarHojaEnVivo({
+  tokenPublico,
+  sessionId,
+  nombre = 'Equipo',
+  rol = 'equipo',
+  onEstado,
+  onPresencia,
+  onEvento,
+}) {
+  if (DEMO || !tokenPublico) {
+    onEstado?.('desconectado');
+    return { enviar: () => {}, desconectar: () => {} };
+  }
+
+  const color = colorDeSesion(nombre || sessionId);
+  const ch = supabaseR4.channel(`notas:hoja:${tokenPublico}`, {
+    config: {
+      broadcast: { self: false },
+      presence: { key: sessionId },
+    },
+  });
+
+  let listo = false;
+
+  const emitirPresencia = () => {
+    const state = ch.presenceState() || {};
+    const lista = [];
+    Object.entries(state).forEach(([k, metas]) => {
+      const m = Array.isArray(metas) && metas.length ? metas[metas.length - 1] : null;
+      if (!m) return;
+      lista.push({
+        sessionId: m.sessionId || k,
+        nombre: m.nombre || 'Equipo',
+        rol: m.rol || 'equipo',
+        color: m.color || colorDeSesion(m.nombre || k),
+      });
+    });
+    onPresencia?.(lista);
+  };
+
+  ch.on('presence', { event: 'sync' }, emitirPresencia);
+  ch.on('presence', { event: 'join' }, emitirPresencia);
+  ch.on('presence', { event: 'leave' }, emitirPresencia);
+
+  EVENTOS_HOJA.forEach((ev) => {
+    ch.on('broadcast', { event: ev }, ({ payload }) => {
+      if (!payload || payload.senderId === sessionId) return;
+      onEvento?.(ev, payload);
+    });
+  });
+
+  onEstado?.('conectando');
+  ch.subscribe((status) => {
+    if (status === 'SUBSCRIBED') {
+      listo = true;
+      onEstado?.('conectado');
+      ch.track({
+        sessionId,
+        nombre,
+        rol,
+        color,
+        joinedAt: Date.now(),
+      }).catch(() => {});
+    } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+      listo = false;
+      onEstado?.('reconectando');
+    } else if (status === 'CLOSED') {
+      listo = false;
+      onEstado?.('desconectado');
+    }
+  });
+
+  return {
+    enviar(event, payload = {}) {
+      if (!listo) return;
+      ch.send({
+        type: 'broadcast',
+        event,
+        payload: {
+          ...payload,
+          senderId: sessionId,
+          nombre,
+          color,
+          ts: Date.now(),
+        },
+      }).catch(() => {});
+    },
+    desconectar() {
+      listo = false;
+      supabaseR4.removeChannel(ch);
+    },
+  };
+}
