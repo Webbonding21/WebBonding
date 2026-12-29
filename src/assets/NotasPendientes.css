@@ -659,6 +659,35 @@
   display: flex;
   flex-direction: column;
 }
+.np-fila-wrap {
+  display: flex;
+  flex-direction: column;
+}
+.np-agregar-fin--inline {
+  margin-top: 8px;
+  margin-bottom: 18px;
+}
+.np-historial-sep {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 0 8px;
+  font-size: .72rem;
+  font-weight: 700;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: var(--ink-60);
+}
+.np-historial-sep::before,
+.np-historial-sep::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--line-light);
+}
+.np-historial-sep::before {
+  flex: 0 0 12px;
+}
 
 .np-fila {
   display: grid;
@@ -1072,6 +1101,13 @@
 }
 [data-wb-tema="oscuro"] .np-fila__hecha {
   color: #C8F23A;
+}
+[data-wb-tema="oscuro"] .np-historial-sep {
+  color: rgba(243, 239, 230, .54);
+}
+[data-wb-tema="oscuro"] .np-historial-sep::before,
+[data-wb-tema="oscuro"] .np-historial-sep::after {
+  background: rgba(243, 239, 230, .14);
 }
 [data-wb-tema="oscuro"] .np-btn-compartir {
   background: rgba(243, 239, 230, .06);

@@ -175,22 +175,30 @@ export default function NotasPendientes({ alCambiar }) {
     if (!hoja) return null;
     const hojaId = hoja.id;
     let ordenNuevo = 1000;
-    const ordenados = [...items].sort((a, b) => Number(a.orden) - Number(b.orden));
+    const pendientesOrd = items
+      .filter((x) => !x.hecha)
+      .sort((a, b) => Number(a.orden) - Number(b.orden));
+    const todosOrd = [...items].sort((a, b) => Number(a.orden) - Number(b.orden));
 
     if (despuesDeId) {
-      const idx = ordenados.findIndex((x) => x.id === despuesDeId);
+      const idx = pendientesOrd.findIndex((x) => x.id === despuesDeId);
       if (idx >= 0) {
-        const curOrd = Number(ordenados[idx].orden);
-        const sig = ordenados[idx + 1];
+        const curOrd = Number(pendientesOrd[idx].orden);
+        const sig = pendientesOrd[idx + 1];
         if (sig) {
           const sigOrd = Number(sig.orden);
           ordenNuevo = (sigOrd - curOrd) > 0.002 ? Number(((curOrd + sigOrd) / 2).toFixed(4)) : curOrd + 0.001;
         } else {
-          ordenNuevo = curOrd + 1000;
+          ordenNuevo = Math.max(curOrd, todosOrd.length ? Number(todosOrd[todosOrd.length - 1].orden) : 0) + 1000;
         }
+      } else if (pendientesOrd.length) {
+        ordenNuevo = Math.max(
+          Number(pendientesOrd[pendientesOrd.length - 1].orden),
+          todosOrd.length ? Number(todosOrd[todosOrd.length - 1].orden) : 0,
+        ) + 1000;
       }
-    } else if (ordenados.length) {
-      ordenNuevo = Number(ordenados[ordenados.length - 1].orden) + 1000;
+    } else if (todosOrd.length) {
+      ordenNuevo = Number(todosOrd[todosOrd.length - 1].orden) + 1000;
     }
 
     const tempId = `tmp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -347,7 +355,18 @@ export default function NotasPendientes({ alCambiar }) {
   const itemsVisibles = useMemo(() => {
     const q = busqHoja.trim().toLowerCase();
     return [...items]
-      .sort((a, b) => Number(a.orden) - Number(b.orden))
+      .sort((a, b) => {
+        const ha = a.hecha ? 1 : 0;
+        const hb = b.hecha ? 1 : 0;
+        if (ha !== hb) return ha - hb;
+        if (ha === 1) {
+          const tb = new Date(b.hecha_en || b.updated_at || b.created_at || 0).getTime();
+          const ta = new Date(a.hecha_en || a.updated_at || a.created_at || 0).getTime();
+          if (tb !== ta) return tb - ta;
+        }
+        return (Number(a.orden) - Number(b.orden))
+          || (new Date(a.created_at || 0).getTime() - new Date(b.created_at || 0).getTime());
+      })
       .filter((it) => {
         if (filtro === 'pendientes' && it.hecha) return false;
         if (filtro === 'listos' && !it.hecha) return false;
@@ -355,6 +374,9 @@ export default function NotasPendientes({ alCambiar }) {
         return true;
       });
   }, [items, filtro, busqHoja]);
+
+  const primerHechoIdx = useMemo(() => itemsVisibles.findIndex((it) => it.hecha), [itemsVisibles]);
+  const hechosVisiblesCount = useMemo(() => itemsVisibles.filter((it) => it.hecha).length, [itemsVisibles]);
 
   const alTeclaLinea = useCallback((e, item, idxVisible) => {
     // Enter sin Shift -> crea automáticamente un nuevo cuadrito de checklist debajo y enfoca
@@ -800,68 +822,85 @@ export default function NotasPendientes({ alCambiar }) {
                   <div className="np-lista-items">
                     {itemsVisibles.map((item, idx) => {
                       const rowKey = item._key || item.id;
+                      const mostrarSeparadorHistorial = filtro === 'todos' && idx === primerHechoIdx;
                       return (
-                      <div key={rowKey} className={`np-fila${item.hecha ? ' is-hecha' : ''}`}>
-                        <button
-                          type="button"
-                          className={`np-check${item.hecha ? ' is-hecha' : ''}`}
-                          onClick={() => alternarCheck(item)}
-                          aria-label={item.hecha ? 'Marcar como pendiente' : 'Marcar como listo'}
-                          aria-pressed={item.hecha}
-                        >
-                          {item.hecha && <FiCheck aria-hidden="true" />}
-                        </button>
+                        <div key={rowKey} className="np-fila-wrap">
+                          {mostrarSeparadorHistorial && (
+                            <>
+                              <button
+                                type="button"
+                                className="np-agregar-fin np-agregar-fin--inline"
+                                onClick={() => crearLinea({ enfocar: true })}
+                              >
+                                <FiPlus aria-hidden="true" /> Agregar nueva línea de checklist
+                              </button>
+                              <div className="np-historial-sep">
+                                <span>Completadas · Historial ({hechosVisiblesCount})</span>
+                              </div>
+                            </>
+                          )}
+                          <div className={`np-fila${item.hecha ? ' is-hecha' : ''}`}>
+                            <button
+                              type="button"
+                              className={`np-check${item.hecha ? ' is-hecha' : ''}`}
+                              onClick={() => alternarCheck(item)}
+                              aria-label={item.hecha ? 'Marcar como pendiente' : 'Marcar como listo'}
+                              aria-pressed={item.hecha}
+                            >
+                              {item.hecha && <FiCheck aria-hidden="true" />}
+                            </button>
 
-                        <div className="np-fila__cuerpo">
-                          <textarea
-                            ref={(el) => {
-                              if (el) {
-                                inputsRef.current.set(rowKey, el);
-                                autoAltura(el);
-                              } else {
-                                inputsRef.current.delete(rowKey);
-                              }
-                            }}
-                            rows={1}
-                            className="np-linea-in"
-                            value={item.texto}
-                            placeholder="Ej. Cambiar el color del botón de pago…"
-                            onChange={(e) => {
-                              autoAltura(e.currentTarget);
-                              cambiarTexto(item, e.currentTarget.value);
-                            }}
-                            onKeyDown={(e) => alTeclaLinea(e, item, idx)}
-                            onPaste={(e) => alPegarLinea(e, item)}
-                          />
-                          {(item.created_at || item.origen === 'ia' || item.hecha) && (
-                            <div className="np-fila__meta">
-                              {item.origen === 'ia' && <span className="np-tag-ia"><FiZap aria-hidden="true" /> IA</span>}
-                              {item.created_at && (
-                                <span className="np-fila__fecha" title={`Registrada el ${fmtFechaRegistro(item.created_at)}`}>
-                                  <FiCalendar aria-hidden="true" /> {fmtFechaRegistro(item.created_at)}
-                                </span>
-                              )}
-                              {item.hecha && (
-                                <span className="np-fila__hecha">
-                                  · Listo{item.hecha_por_nombre ? ` (${item.hecha_por_nombre})` : ''}{item.hecha_en ? ` · ${fmtFechaRegistro(item.hecha_en)}` : ''}
-                                </span>
+                            <div className="np-fila__cuerpo">
+                              <textarea
+                                ref={(el) => {
+                                  if (el) {
+                                    inputsRef.current.set(rowKey, el);
+                                    autoAltura(el);
+                                  } else {
+                                    inputsRef.current.delete(rowKey);
+                                  }
+                                }}
+                                rows={1}
+                                className="np-linea-in"
+                                value={item.texto}
+                                placeholder="Ej. Cambiar el color del botón de pago…"
+                                onChange={(e) => {
+                                  autoAltura(e.currentTarget);
+                                  cambiarTexto(item, e.currentTarget.value);
+                                }}
+                                onKeyDown={(e) => alTeclaLinea(e, item, idx)}
+                                onPaste={(e) => alPegarLinea(e, item)}
+                              />
+                              {(item.created_at || item.origen === 'ia' || item.hecha) && (
+                                <div className="np-fila__meta">
+                                  {item.origen === 'ia' && <span className="np-tag-ia"><FiZap aria-hidden="true" /> IA</span>}
+                                  {item.created_at && (
+                                    <span className="np-fila__fecha" title={`Registrada el ${fmtFechaRegistro(item.created_at)}`}>
+                                      <FiCalendar aria-hidden="true" /> {fmtFechaRegistro(item.created_at)}
+                                    </span>
+                                  )}
+                                  {item.hecha && (
+                                    <span className="np-fila__hecha">
+                                      · Listo{item.hecha_por_nombre ? ` (${item.hecha_por_nombre})` : ''}{item.hecha_en ? ` · ${fmtFechaRegistro(item.hecha_en)}` : ''}
+                                    </span>
+                                  )}
+                                </div>
                               )}
                             </div>
-                          )}
-                        </div>
 
-                        <div className="np-fila__acc">
-                          <button
-                            type="button"
-                            className="np-fila__del"
-                            onClick={() => eliminarLinea(item)}
-                            aria-label="Eliminar línea"
-                            title="Eliminar línea"
-                          >
-                            <FiTrash2 aria-hidden="true" />
-                          </button>
+                            <div className="np-fila__acc">
+                              <button
+                                type="button"
+                                className="np-fila__del"
+                                onClick={() => eliminarLinea(item)}
+                                aria-label="Eliminar línea"
+                                title="Eliminar línea"
+                              >
+                                <FiTrash2 aria-hidden="true" />
+                              </button>
+                            </div>
+                          </div>
                         </div>
-                      </div>
                       );
                     })}
 
@@ -876,16 +915,18 @@ export default function NotasPendientes({ alCambiar }) {
                   </div>
                 )}
 
-                <button
-                  type="button"
-                  className="np-agregar-fin"
-                  onClick={() => {
-                    if (filtro === 'listos') setFiltro('todos');
-                    crearLinea({ enfocar: true });
-                  }}
-                >
-                  <FiPlus aria-hidden="true" /> Agregar nueva línea de checklist
-                </button>
+                {!(filtro === 'todos' && primerHechoIdx !== -1) && (
+                  <button
+                    type="button"
+                    className="np-agregar-fin"
+                    onClick={() => {
+                      if (filtro === 'listos') setFiltro('todos');
+                      crearLinea({ enfocar: true });
+                    }}
+                  >
+                    <FiPlus aria-hidden="true" /> Agregar nueva línea de checklist
+                  </button>
+                )}
               </div>
             </>
           )}

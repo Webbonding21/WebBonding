@@ -74,11 +74,27 @@ export default function NotaPublica() {
     return { total, hechos, pendientes, pct };
   }, [items]);
 
-  const visibles = useMemo(() => items.filter((i) => {
-    if (filtro === 'pendientes') return !i.hecha;
-    if (filtro === 'listos') return i.hecha;
-    return true;
-  }), [items, filtro]);
+  const visibles = useMemo(() => [...items]
+    .sort((a, b) => {
+      const ha = a.hecha ? 1 : 0;
+      const hb = b.hecha ? 1 : 0;
+      if (ha !== hb) return ha - hb;
+      if (ha === 1) {
+        const tb = new Date(b.hecha_en || b.created_at || 0).getTime();
+        const ta = new Date(a.hecha_en || a.created_at || 0).getTime();
+        if (tb !== ta) return tb - ta;
+      }
+      return (Number(a.orden) - Number(b.orden))
+        || (new Date(a.created_at || 0).getTime() - new Date(b.created_at || 0).getTime());
+    })
+    .filter((i) => {
+      if (filtro === 'pendientes') return !i.hecha;
+      if (filtro === 'listos') return i.hecha;
+      return true;
+    }), [items, filtro]);
+
+  const primerHechoIdx = useMemo(() => visibles.findIndex((i) => i.hecha), [visibles]);
+  const hechosVisibles = useMemo(() => visibles.filter((i) => i.hecha).length, [visibles]);
 
   return (
     <div className="npp-pagina">
@@ -156,25 +172,32 @@ export default function NotaPublica() {
                     ? '¡Todo está completado por ahora!'
                     : 'Aún no hay puntos registrados en esta vista.'}
                 </p>
-              ) : visibles.map((item) => (
-                <div key={item.id} className={`npp-item${item.hecha ? ' is-hecha' : ''}`}>
-                  <span className={`npp-box${item.hecha ? ' is-hecha' : ''}`} aria-hidden="true">
-                    {item.hecha && <FiCheck />}
-                  </span>
-                  <div className="npp-item__txt">
-                    <p>{item.texto}</p>
-                    {(item.created_at || (item.hecha && item.hecha_en)) && (
-                      <div className="npp-item__meta">
-                        {item.created_at && (
-                          <span className="npp-item__fecha">
-                            <FiCalendar aria-hidden="true" /> Registrada: {fmtFechaRegistro(item.created_at)}
-                          </span>
-                        )}
-                        {item.hecha && item.hecha_en && (
-                          <small>Completado el {fmtFecha(item.hecha_en)}</small>
-                        )}
-                      </div>
-                    )}
+              ) : visibles.map((item, idx) => (
+                <div key={item.id}>
+                  {filtro === 'todos' && idx === primerHechoIdx && (
+                    <div className="npp-historial-sep">
+                      <span>Completadas · Historial ({hechosVisibles})</span>
+                    </div>
+                  )}
+                  <div className={`npp-item${item.hecha ? ' is-hecha' : ''}`}>
+                    <span className={`npp-box${item.hecha ? ' is-hecha' : ''}`} aria-hidden="true">
+                      {item.hecha && <FiCheck />}
+                    </span>
+                    <div className="npp-item__txt">
+                      <p>{item.texto}</p>
+                      {(item.created_at || (item.hecha && item.hecha_en)) && (
+                        <div className="npp-item__meta">
+                          {item.created_at && (
+                            <span className="npp-item__fecha">
+                              <FiCalendar aria-hidden="true" /> Registrada: {fmtFechaRegistro(item.created_at)}
+                            </span>
+                          )}
+                          {item.hecha && item.hecha_en && (
+                            <small>Completado el {fmtFecha(item.hecha_en)}</small>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
               ))}
