@@ -116,6 +116,16 @@ function limpiarOtp(raw: unknown): string | null {
   return /^[0-9]{4,12}$/.test(o) ? o : null;
 }
 
+function limpiarAscii(raw: unknown, max = 40): string {
+  return String(raw ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^A-Za-z0-9 .,/-]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, max);
+}
+
 async function notificarAdmins(titulo: string, cuerpo: string) {
   try {
     const sql = db();
@@ -532,7 +542,7 @@ async function accionCorpPagoMovil(cuerpo: Record<string, unknown>) {
     montoMinBs: Math.max(0.01, r2(montoBs - 1.0)).toFixed(2),
     montoMaxBs: r2(montoBs * 1.05).toFixed(2),
     baseBs: montoBs.toFixed(2),
-    concepto: `WB ${String(link.codigo).toUpperCase()} ${String(link.titulo).slice(0, 40)}`,
+    concepto: limpiarAscii(`WB ${String(link.codigo).toUpperCase()} ${String(link.titulo)}`, 40) || 'Pago Web Bonding',
   };
 
   let resMotor: { status: number; data: Record<string, unknown> };
@@ -669,7 +679,7 @@ async function accionCorpDebitoConfirmar(cuerpo: Record<string, unknown>) {
   const cedula = limpiarCedula(cuerpo.cedula);
   const telefono = limpiarTelefono(cuerpo.telefono);
   const otp = limpiarOtp(cuerpo.otp);
-  const nombre = String(cuerpo.nombre ?? '').trim().slice(0, 80) || 'Cliente Web Bonding';
+  const nombre = limpiarAscii(cuerpo.nombre, 60) || 'Cliente Web Bonding';
 
   if (!code) return json({ error: 'Código de enlace inválido.' }, 400);
   if (!BANCOS_R4.some((b) => b.code === banco)) return json({ error: 'Selecciona tu banco.' }, 400);
@@ -735,7 +745,7 @@ async function accionCorpDebitoConfirmar(cuerpo: Record<string, unknown>) {
       nombre,
       otp,
       montoBs: montoBs.toFixed(2),
-      concepto: `WB ${String(link.codigo).toUpperCase()} ${String(link.titulo).slice(0, 40)}`,
+      concepto: limpiarAscii(`WB ${String(link.codigo).toUpperCase()} ${String(link.titulo)}`, 40) || 'Pago Web Bonding',
       idempotencyKey: idemKey,
     });
   } catch (e) {
@@ -921,7 +931,20 @@ async function accionCorpEstado(cuerpo: Record<string, unknown>) {
         `;
         return json({ ok: false, estado: 'rechazado', error: msgRech, paymentLink: serializarLinkPublico(upd ?? link) });
       }
-      await sql`update web_bonding.pagos_intentos set revisado_en = now(), updated_at = now() where id = ${vivo.id}::uuid`;
+      const msgVivo = String(d.mensaje ?? 'Esperando confirmación del banco…');
+      await sql`
+        update web_bonding.pagos_intentos
+           set mensaje = ${msgVivo}, revisado_en = now(), updated_at = now()
+         where id = ${vivo.id}::uuid
+      `;
+      return json({
+        ok: true,
+        estado: 'sin_veredicto',
+        mensaje: msgVivo,
+        segundosEnVuelo: d.segundosEnVuelo != null ? Number(d.segundosEnVuelo) : null,
+        reintentarEnMs: d.reintentarEnMs != null ? Number(d.reintentarEnMs) : 3000,
+        paymentLink: serializarLinkPublico(link),
+      });
     } catch (e) {
       console.warn('[pagos-api] poll estado error:', e);
     }
@@ -931,8 +954,45 @@ async function accionCorpEstado(cuerpo: Record<string, unknown>) {
     ok: true,
     estado: 'sin_veredicto',
     mensaje: vivo.mensaje ?? 'Esperando confirmación bancaria…',
+    reintentarEnMs: 3000,
     paymentLink: serializarLinkPublico(link),
   });
+}
+
+async function accionReconciliarPendientes(req: Request) {
+  const cronSecret = Deno.env.get('FIRMAS_CRON_SECRET') ?? '';
+  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
+  const hdrCron = req.headers.get('x-cron-secret') ?? '';
+  const auth = req.headers.get('authorization') ?? '';
+  const autorizado =
+    (cronSecret && hdrCron === cronSecret) ||
+    (serviceKey && auth === `Bearer ${serviceKey}`);
+  if (!autorizado) return json({ error: 'No autorizado' }, 401);
+  if (!CORP_CONFIGURADO) return json({ ok: true, revisados: 0, motivo: 'motor_no_configurado' });
+
+  const sql = db();
+  const pendientes = await sql`
+    select distinct on (l.id) l.codigo
+      from web_bonding.pagos_intentos i
+      join web_bonding.pagos_links l on l.id = i.link_id
+     where i.canal = 'corporativo'
+       and i.estado in ('en_vuelo', 'sin_veredicto')
+       and (i.motor_movimiento_id is not null or i.motor_uuid is not null)
+       and i.created_at > now() - interval '24 hours'
+       and l.estado <> 'pagado'
+     order by l.id, i.created_at desc
+     limit 15
+  `;
+
+  let confirmados = 0;
+  let rechazados = 0;
+  for (const row of pendientes) {
+    const resp = await accionCorpEstado({ code: row.codigo });
+    const d = await resp.json().catch(() => ({}));
+    if (d?.estado === 'aprobado') confirmados++;
+    else if (d?.estado === 'rechazado') rechazados++;
+  }
+  return json({ ok: true, revisados: pendientes.length, confirmados, rechazados });
 }
 
 Deno.serve(async (req: Request) => {
@@ -986,6 +1046,8 @@ Deno.serve(async (req: Request) => {
         return await accionCorpDebitoConfirmar(cuerpo);
       case 'corp_estado':
         return await accionCorpEstado(cuerpo);
+      case 'reconciliar_pendientes':
+        return await accionReconciliarPendientes(req);
       default:
         return json({ error: 'Acción desconocida.' }, 400);
     }

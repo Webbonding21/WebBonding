@@ -26,6 +26,7 @@ import {
   ESTADOS_LINK,
   METODOS_PAGADO,
   actualizarEstadoLink,
+  consultarEstadoCorp,
   copiarTexto,
   crearLinkPago,
   eliminarLinkPago,
@@ -151,6 +152,25 @@ export default function LinksPago({ alCambiar }) {
     setOcupadoId('');
   };
 
+  const consultarR4 = async (link) => {
+    setOcupadoId(link.id);
+    try {
+      const r = await consultarEstadoCorp(link.codigo);
+      await cargar();
+      alCambiar?.();
+      if (r?.estado === 'aprobado') {
+        notificar(`Pago #${link.codigo.toUpperCase()} confirmado en Banco R4.`);
+      } else if (r?.estado === 'rechazado') {
+        setError(r.error || 'El banco no aprobó el pago. El enlace volvió a pendiente.');
+      } else {
+        notificar(r?.mensaje || 'El banco todavía está procesando este cobro.');
+      }
+    } catch (e) {
+      setError(mensajeDeError(e));
+    }
+    setOcupadoId('');
+  };
+
   const registrarFinanzas = async (link) => {
     setOcupadoId(link.id);
     try {
@@ -251,7 +271,7 @@ export default function LinksPago({ alCambiar }) {
               : 'Agrega WB_PAY_API_KEY y WB_PAY_API_SECRET en Supabase Secrets para conciliación automática corporativa'}
           >
             <span className={`pg-dot ${corpMotorActivo ? 'is-ok' : 'is-warn'}`} />
-            {corpMotorActivo ? 'Corporativo R4 Conecta activo' : 'Corporativo: modo reporte (sin API key)'}
+            {corpMotorActivo ? 'Corporativo R4 · Débito Inmediato activo' : 'Corporativo: modo reporte (sin API key)'}
           </span>
         </div>
       </div>
@@ -485,6 +505,17 @@ export default function LinksPago({ alCambiar }) {
                     <a className="ld-btn pg-btn-xs" href={url} target="_blank" rel="noopener noreferrer">
                       <FiExternalLink aria-hidden="true" /> <span>Ver</span>
                     </a>
+
+                    {esCorp && link.estado === 'verificando' && (
+                      <button
+                        type="button"
+                        className="ld-btn pg-btn-xs"
+                        disabled={busy}
+                        onClick={() => consultarR4(link)}
+                      >
+                        <FiRefreshCw aria-hidden="true" /> <span>Consultar R4</span>
+                      </button>
+                    )}
 
                     {(link.estado === 'pendiente' || link.estado === 'verificando') && (
                       <button

@@ -549,3 +549,38 @@ grant execute on function
   public.pagos_registrar_en_finanzas(uuid, text),
   public.pagos_eliminar(uuid)
 to authenticated, service_role;
+
+-- ── 6. Reconciliación automática de Débito Inmediato en vuelo (pg_cron cada 2 min) ──────────────────────────
+-- Solo dispara HTTP si existen intentos corporativos vivos (< 24 h) con motor_movimiento_id/motor_uuid.
+select cron.unschedule(jobid)
+  from cron.job
+ where jobname = 'web_bonding_pagos_reconciliar';
+
+select cron.schedule(
+  'web_bonding_pagos_reconciliar',
+  '*/2 * * * *',
+  $cron$
+  do $blk$
+  begin
+    if exists (
+      select 1
+        from web_bonding.pagos_intentos i
+        join web_bonding.pagos_links l on l.id = i.link_id
+       where i.canal = 'corporativo'
+         and i.estado in ('en_vuelo', 'sin_veredicto')
+         and (i.motor_movimiento_id is not null or i.motor_uuid is not null)
+         and i.created_at > now() - interval '24 hours'
+         and l.estado <> 'pagado'
+    ) then
+      perform net.http_post(
+        url := 'https://nvzcfiexndqwdtwvzvph.supabase.co/functions/v1/pagos-api',
+        headers := jsonb_build_object(
+          'Content-Type', 'application/json',
+          'x-cron-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'firmas_cron_secret' limit 1)
+        ),
+        body := jsonb_build_object('accion', 'reconciliar_pendientes')
+      );
+    end if;
+  end $blk$;
+  $cron$
+);

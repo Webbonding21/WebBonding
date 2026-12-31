@@ -172,6 +172,10 @@
 .ck-seg-control.is-3 {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
+.ck-seg-control.is-3 .ck-seg-btn {
+  font-size: 11.6px;
+  padding: 10px 4px;
+}
 .ck-seg-btn {
   border: none;
   background: transparent;
@@ -393,6 +397,47 @@
   font-size: 13.5px;
   font-weight: 600;
   cursor: pointer;
+}
+.ck-debito-shortcut {
+  width: 100%;
+  border: 1px solid #e2dfd9;
+  border-radius: 16px;
+  background: #faf9f7;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.ck-debito-shortcut:hover {
+  background: var(--ck-pill-track);
+  border-color: #d2cec6;
+}
+.ck-debito-shortcut span {
+  font-size: 11.5px;
+  color: var(--ck-muted);
+  font-weight: 500;
+}
+.ck-debito-shortcut strong {
+  font-size: 13.5px;
+  color: var(--ck-ink);
+  font-weight: 700;
+}
+.ck-doc-row {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr);
+  gap: 8px;
+}
+.ck-doc-prefix {
+  text-align: center;
+  padding: 0 8px;
+}
+.ck-doc-row input {
+  width: 100%;
+  min-width: 0;
 }
 
 /* Confirmación y formulario */

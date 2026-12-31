@@ -45,13 +45,16 @@ export default function PagoPublico() {
 
   // Débito Inmediato (Canal Corporativo cuando permitirDebito está activo)
   const [debBanco, setDebBanco] = useState('0102');
-  const [debCedula, setDebCedula] = useState('');
+  const [debDocTipo, setDebDocTipo] = useState('V');
+  const [debCedulaNum, setDebCedulaNum] = useState('');
   const [debTelefono, setDebTelefono] = useState('');
   const [debNombre, setDebNombre] = useState('');
   const [debOtp, setDebOtp] = useState('');
   const [otpEnviado, setOtpEnviado] = useState(false);
   const [debOcupado, setDebOcupado] = useState(false);
   const [debEsperando, setDebEsperando] = useState(false);
+  const [debMensajeEspera, setDebMensajeEspera] = useState('Confirmando con tu banco… Suele tardar entre 25 y 50 segundos.');
+  const [debSegundos, setDebSegundos] = useState(0);
 
   const refInput = useRef(null);
   const toastTimer = useRef(null);
@@ -124,32 +127,44 @@ export default function PagoPublico() {
   }, [code, cargarMeta]);
 
   // Polling silencioso para Débito Inmediato corporativo en estado sin_veredicto (lee solo Postgres del motor)
+  const consultarDebitoAhora = useCallback(async () => {
+    if (!code) return;
+    try {
+      const r = await consultarEstadoCorp(code);
+      if (r.estado === 'aprobado' && r.paymentLink) {
+        setDebEsperando(false);
+        setComprobante({ tx: r.transaction, elapsedMs: 0, link: r.paymentLink });
+        setMeta((prev) => (prev ? { ...prev, paymentLink: r.paymentLink } : prev));
+      } else if (r.estado === 'rechazado') {
+        setDebEsperando(false);
+        setOtpEnviado(false);
+        setDebOtp('');
+        setBanner({ tipo: 'error', texto: r.error || 'El banco no aprobó el pago. No se cobró nada.' });
+        if (r.paymentLink) setMeta((prev) => (prev ? { ...prev, paymentLink: r.paymentLink } : prev));
+      } else if (r.mensaje) {
+        setDebMensajeEspera(r.mensaje);
+        if (r.segundosEnVuelo != null) setDebSegundos(Number(r.segundosEnVuelo));
+      }
+    } catch {
+      // Seguir intentando suavemente
+    }
+  }, [code]);
+
   useEffect(() => {
     if (!debEsperando || !code) return undefined;
-    const consultar = async () => {
-      try {
-        const r = await consultarEstadoCorp(code);
-        if (r.estado === 'aprobado' && r.paymentLink) {
-          setDebEsperando(false);
-          setComprobante({ tx: r.transaction, elapsedMs: 0, link: r.paymentLink });
-          setMeta((prev) => (prev ? { ...prev, paymentLink: r.paymentLink } : prev));
-        } else if (r.estado === 'rechazado') {
-          setDebEsperando(false);
-          setBanner({ tipo: 'error', texto: r.error || 'El banco no aprobó el pago. No se cobró nada.' });
-          if (r.paymentLink) setMeta((prev) => (prev ? { ...prev, paymentLink: r.paymentLink } : prev));
-        }
-      } catch {
-        // Seguir intentando suavemente
-      }
-    };
-    pollTimer.current = setInterval(consultar, 3000);
+    const t0 = Date.now();
+    const tick = setInterval(() => {
+      setDebSegundos((prev) => Math.max(prev + 1, Math.round((Date.now() - t0) / 1000)));
+    }, 1000);
+    pollTimer.current = setInterval(consultarDebitoAhora, 3000);
     return () => {
+      clearInterval(tick);
       if (pollTimer.current) {
         clearInterval(pollTimer.current);
         pollTimer.current = null;
       }
     };
-  }, [debEsperando, code]);
+  }, [debEsperando, code, consultarDebitoAhora]);
 
   const link = meta?.paymentLink || null;
   const pm = meta?.pagoMovil || {};
@@ -254,12 +269,22 @@ export default function PagoPublico() {
     }
   };
 
+  const cedulaCompleta = `${debDocTipo}${debCedulaNum.replace(/\D/g, '')}`;
+
   const solicitarOtp = async (e) => {
     e.preventDefault();
     setBanner(null);
+    if (debCedulaNum.replace(/\D/g, '').length < 5) {
+      setBanner({ tipo: 'error', texto: 'Escribe un número de cédula o RIF válido.' });
+      return;
+    }
     setDebOcupado(true);
     try {
-      const r = await pedirOtpDebitoCorp(link.code, { banco: debBanco, cedula: debCedula, telefono: debTelefono });
+      const r = await pedirOtpDebitoCorp(link.code, {
+        banco: debBanco,
+        cedula: cedulaCompleta,
+        telefono: debTelefono.replace(/\D/g, ''),
+      });
       setOtpEnviado(true);
       setBanner({ tipo: 'info', texto: r.mensaje || 'Tu banco te envió un código SMS. Escríbelo abajo para confirmar.' });
     } catch (err) {
@@ -275,9 +300,9 @@ export default function PagoPublico() {
     try {
       const r = await confirmarDebitoCorp(link.code, {
         banco: debBanco,
-        cedula: debCedula,
-        telefono: debTelefono,
-        otp: debOtp,
+        cedula: cedulaCompleta,
+        telefono: debTelefono.replace(/\D/g, ''),
+        otp: debOtp.replace(/\s/g, ''),
         nombre: debNombre || link?.clientName || 'Cliente Web Bonding',
       });
       if (r.estado === 'aprobado') {
@@ -285,8 +310,10 @@ export default function PagoPublico() {
         setMeta((prev) => (prev ? { ...prev, paymentLink: plFinal } : prev));
         setComprobante({ tx: r.transaction, elapsedMs: 0, link: plFinal });
       } else if (r.estado === 'sin_veredicto') {
+        setDebSegundos(0);
+        setDebMensajeEspera(r.mensaje || 'Confirmando con tu banco… Suele tardar entre 25 y 50 segundos.');
         setDebEsperando(true);
-        setBanner({ tipo: 'info', texto: r.mensaje || 'Confirmando con tu banco… No vuelvas a pagar.' });
+        setBanner(null);
       } else {
         setBanner({ tipo: 'error', texto: r.error || 'El banco no aprobó el pago. No se cobró nada.' });
       }
@@ -429,7 +456,7 @@ export default function PagoPublico() {
                     className={`ck-seg-btn${tab === 'debito' ? ' is-active' : ''}`}
                     onClick={() => cambiarTab('debito')}
                   >
-                    Débito OTP
+                    Débito Inmediato
                   </button>
                 )}
                 <button
@@ -562,6 +589,13 @@ export default function PagoPublico() {
                   <button type="button" className="ck-cta-pill" onClick={() => cambiarTab('verify', true)}>
                     Ya pagué · Confirmar ahora
                   </button>
+
+                  {permitirDebito && (
+                    <button type="button" className="ck-debito-shortcut" onClick={() => cambiarTab('debito')}>
+                      <span>¿Prefieres pagar directo sin copiar datos?</span>
+                      <strong>Usar Débito Inmediato →</strong>
+                    </button>
+                  )}
                 </section>
               )}
 
@@ -644,12 +678,18 @@ export default function PagoPublico() {
                   {debEsperando ? (
                     <div className="ck-timer-card">
                       <div className="ck-timer-top">
-                        <span className="ck-timer-title">Esperando confirmación de tu banco…</span>
-                        <span className="ck-spinner ck-spinner--sm" />
+                        <span className="ck-timer-title">Confirmando con tu banco…</span>
+                        <span className="ck-timer-clock">{debSegundos} s</span>
+                      </div>
+                      <div className="ck-progress-track">
+                        <div className="ck-progress-bar" style={{ width: `${Math.min(95, 12 + (debSegundos / 50) * 83)}%` }} />
                       </div>
                       <div className="ck-timer-sub">
-                        El débito inmediato suele tardar entre 25 y 50 segundos. Mantén esta pantalla abierta; no vuelvas a pagar.
+                        {debMensajeEspera} Mantén esta pantalla abierta; no vuelvas a pagar.
                       </div>
+                      <button type="button" className="ck-ghost-pill" onClick={consultarDebitoAhora}>
+                        Consultar estado ahora
+                      </button>
                     </div>
                   ) : !otpEnviado ? (
                     <form className="ck-form" onSubmit={solicitarOtp}>
@@ -663,11 +703,46 @@ export default function PagoPublico() {
                       </div>
                       <div className="ck-field-group">
                         <label htmlFor="ck-ci">Cédula o RIF</label>
-                        <input id="ck-ci" className="ck-input-std" type="text" value={debCedula} onChange={(e) => setDebCedula(e.target.value)} placeholder="Ej. V12345678" required />
+                        <div className="ck-doc-row">
+                          <select
+                            aria-label="Tipo de documento"
+                            className="ck-input-std ck-doc-prefix"
+                            value={debDocTipo}
+                            onChange={(e) => setDebDocTipo(e.target.value)}
+                          >
+                            <option value="V">V</option>
+                            <option value="E">E</option>
+                            <option value="J">J</option>
+                            <option value="G">G</option>
+                            <option value="P">P</option>
+                          </select>
+                          <input
+                            id="ck-ci"
+                            className="ck-input-std"
+                            type="text"
+                            inputMode="numeric"
+                            value={debCedulaNum}
+                            onChange={(e) => setDebCedulaNum(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                            placeholder="Ej. 12345678"
+                            required
+                          />
+                        </div>
                       </div>
                       <div className="ck-field-group">
-                        <label htmlFor="ck-tel">Teléfono afiliado</label>
-                        <input id="ck-tel" className="ck-input-std" type="tel" inputMode="numeric" value={debTelefono} onChange={(e) => setDebTelefono(e.target.value)} placeholder="Ej. 04141234567" required />
+                        <label htmlFor="ck-tel">Teléfono afiliado al banco</label>
+                        <input
+                          id="ck-tel"
+                          className="ck-input-std"
+                          type="tel"
+                          inputMode="numeric"
+                          value={debTelefono}
+                          onChange={(e) => setDebTelefono(e.target.value.replace(/\D/g, '').slice(0, 11))}
+                          placeholder="Ej. 04141234567"
+                          required
+                        />
+                      </div>
+                      <div className="ck-field-hint">
+                        Tu banco enviará una clave temporal por SMS para autorizar el cobro exacto de <b>{fmtBs(link.amountBs)}</b>.
                       </div>
                       <button type="submit" className="ck-cta-pill" disabled={debOcupado}>
                         {debOcupado ? 'Solicitando código…' : 'Solicitar código SMS'}
@@ -676,17 +751,27 @@ export default function PagoPublico() {
                   ) : (
                     <form className="ck-form" onSubmit={ejecutarDebito}>
                       <div className="ck-field-group">
-                        <label htmlFor="ck-nom">Tu nombre</label>
+                        <label htmlFor="ck-nom">Nombre del titular</label>
                         <input id="ck-nom" className="ck-input-std" type="text" value={debNombre} onChange={(e) => setDebNombre(e.target.value)} placeholder={link.clientName || 'Nombre y apellido'} />
                       </div>
                       <div className="ck-field-group">
                         <label htmlFor="ck-otp">Código SMS del banco (OTP)</label>
-                        <input id="ck-otp" className="ck-ref-input" type="text" inputMode="numeric" value={debOtp} onChange={(e) => setDebOtp(e.target.value)} placeholder="Escribe el código recibido" required autoFocus />
+                        <input
+                          id="ck-otp"
+                          className="ck-ref-input"
+                          type="text"
+                          inputMode="numeric"
+                          value={debOtp}
+                          onChange={(e) => setDebOtp(e.target.value.replace(/\D/g, '').slice(0, 12))}
+                          placeholder="Escribe el código recibido"
+                          required
+                          autoFocus
+                        />
                       </div>
                       <button type="submit" className="ck-cta-pill" disabled={debOcupado}>
                         {debOcupado ? 'Procesando cobro…' : `Pagar ${fmtBs(link.amountBs)}`}
                       </button>
-                      <button type="button" className="ck-ghost-pill" onClick={() => { setOtpEnviado(false); setDebOtp(''); }}>
+                      <button type="button" className="ck-ghost-pill" onClick={() => { setOtpEnviado(false); setDebOtp(''); setBanner(null); }}>
                         Cambiar datos / Pedir otro código
                       </button>
                     </form>
@@ -711,11 +796,13 @@ export default function PagoPublico() {
           <span>
             {pagado
               ? 'Pago verificado y registrado'
-              : esCorp
-                ? 'Cobro oficial · Banco R4'
-                : warm
-                  ? 'Verificación instantánea (2–5 s)'
-                  : 'Verificación automática activa'}
+              : permitirDebito
+                ? 'Pago Móvil y Débito Inmediato · Banco R4'
+                : esCorp
+                  ? 'Cobro oficial · Banco R4'
+                  : warm
+                    ? 'Verificación instantánea (2–5 s)'
+                    : 'Verificación automática activa'}
           </span>
         </div>
         <span className="ck-dock-brand">{brandName}</span>
